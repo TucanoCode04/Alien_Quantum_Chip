@@ -109,3 +109,7 @@ python -m venv .venv && .venv/bin/python -m pip install --upgrade pip
 
 Built by **Davide Donati** (the physics) and **Filippo Barattero** (the platform) for QubiTO, the quantum student team
 of Politecnico di Torino. Thanks to the four teams who spent 24 hours on the chip.
+
+## Licence
+
+MIT: see [LICENSE](LICENSE). The teams' discovery reports in [final/](final/) are their own work.
