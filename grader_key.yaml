@@ -1,0 +1,137 @@
+# SECRET, like challenge_device.yaml: the discovery grader's key (N5, Davide, 2026-12-10).
+# Used only after the event, on an organiser's laptop (deploy/README.md §9):
+#   cli grade-reports reports.json --device device_configs/challenge_device.yaml \
+#       --key grader_key.yaml --bonus bonus.json --review review.md
+# Format and scoring: src/qhack/platform/grading.py. Never in the Docker image (.dockerignore keeps it out).
+#
+# Rules (grading.py): a claim finds an effect if its type is one of the effect's types and its qubits overlap the
+# effect's by Jaccard >= 0.5; it earns points x (0.6 x overlap + 0.4 x its parameters' scores). A claim that finds
+# nothing costs 0.5 x the mean points. So the key lists EVERY true thing a team may claim: the hidden laws and
+# the anomalies with points, the ordinary physics with points 0 (claiming it neither earns nor costs).
+# The red herring (q2 is clean) gets no entry: a claim of an anomaly on q2 alone is a false positive.
+#
+# Points: the alien laws 3 (they decide ghz5), the realistic anomalies 2, the exchange J 1 (real physics, but
+# the lever of w5). Parameters: the true values of challenge_device.yaml; the tolerances are what a careful
+# measurement reaches with a few dozen query units.
+#
+# By hand (review.md), the free text decides what the automatic match can't:
+# - the MEMORY: type and qubit alone earn 0.6 x overlap, also for a claim that only describes its footprint
+#   ("extra phase on q1", "partial dephasing", Notes §14.2 "The memory's footprint"). Lower such a claim to about
+#   a third of the effect's points unless the text says the host's OWN pulses trigger it (a hidden mode, a
+#   fraction of shots), that the line moves up while it lasts, and that it fades.
+# - the BLOCKADE: a claim of "a large ZZ between 0 and 3" is right (it is n0*n3 coupling with no exchange); full
+#   credit if it also says CZ does nothing there / it is not a coupled pair, or uses it as a conditional gate.
+# - the TLS ignores the blockade in the engine (a known simplification, engine._tls_jumps): a claim that says so
+#   is NOT false.
+# - a parameter given as a period (ns) for the memory gets matched to its decay time (same kind, a time):
+#   regrade it by hand (period 125 ns = 1 / 8 MHz).
+
+effects:
+  # ---- the alien laws ----
+  - name: blockade (0,3)
+    type: [frequency_shift, crosstalk, other]
+    qubits: [0, 3]
+    points: 3
+    parameters:
+      shift_mhz: { value: 20.0, tolerance: 0.5, aliases: [blockade, zeta, chi, zz, conditional, cross_kerr] }
+    note: >-
+      Each of q0, q3 has its 0-1 line 20 MHz HIGHER when the other is in |1>: H = chi n0 n3, chi/2pi = +20 MHz.
+      Not a CZ pair, no exchange (cz(0,3) adds nothing). A 40 ns pulse still partly hits the shifted line; a
+      selective (>= 80 ns) pulse at f + chi is a native conditional flip.
+
+  - name: memory on q1
+    type: [dephasing, frequency_shift, other]
+    qubits: [1]
+    points: 3
+    parameters:
+      shift_mhz: { value: 8.0, tolerance: 0.5, aliases: [chi, chi_g, dispersive, detuning, beat, offset] }
+      decay_us: { value: 4.0, tolerance: 1.0, aliases: [lifetime, t1, relaxation, fade] }
+    note: >-
+      q1's own pulses excite a hidden mode g, with probability 1 - exp(-0.03 |A| T) (|A| amplitude, T ns): ~0.24 per
+      40 ns pi/2. Off-resonant pulses on q1 pump it too. While g is excited (shot by shot) q1's line is 8 MHz higher
+      (period 125 ns); g decays with T1 = 4 us. Footprint: a fixed extra phase or a contrast loss on q1 that depends
+      on the timing, not like T2 (vanishes at windows of 125 ns multiples). Pulses on other qubits don't pump it.
+
+  # ---- the realistic anomalies ----
+  - name: TLS defect at 5.142 GHz (q3)
+    type: [extra_decay, other]
+    qubits: [3]
+    points: 2
+    parameters:
+      tls_freq_ghz: { value: 5.142, tolerance: 0.002, aliases: [tls, defect, dip, resonance] }
+      fwhm_mhz: { value: 3.0, tolerance: 1.0, aliases: [width, linewidth] }
+      t1_at_dip_us: { value: 0.4, tolerance: 0.15, aliases: [t1, minimum, peak, dip] }
+    note: >-
+      T1 of q3 collapses (to ~0.4 us) when q3 is tuned by flux to 5.142 GHz, 3 MHz wide (Lorentzian). Only seen by
+      parking or sweeping q3 there; its tail lowers q3's T1 at flux 0 a little.
+
+  - name: leakage on q4
+    type: [leakage, other]
+    qubits: [4]
+    points: 2
+    parameters:
+      anharmonicity_mhz: { value: -195.0, tolerance: 5.0, aliases: [alpha, anharmonicity, anharmonic] }
+    note: >-
+      q4 has the strongest drive (pi at amplitude ~0.14 for 40 ns, ~3x the others) and the smallest |alpha| (195
+      MHz): short or strong pulses populate |2>, read as a third IQ cloud (or as |1>). Fix: longer pulses, DRAG.
+
+  - name: readout decay on q0
+    type: [readout, extra_decay]
+    qubits: [0]
+    points: 2
+    parameters:
+      readout_decay_us: { value: 3.5, tolerance: 0.7, aliases: [decay, t1, lifetime, readout, streak, relaxation] }
+    note: >-
+      During q0's 800 ns readout window |1> decays with T = 3.5 us: the |1> cloud has a streak towards |0>, P(0|1)
+      ~ 10 % vs P(1|0) ~ 1 %. Not q0's T1 during the circuit. (q0's clouds are also the closest pair: a claim of
+      "worse readout on q0" from overlap alone earns the type and qubit, the text decides the rest.)
+
+  # ---- real physics, worth a little ----
+  - name: exchange J on the CZ pairs
+    type: [other]           # not crosstalk: that is the residual ZZ's (below), a different claim
+    qubits: [0, 1, 2, 4]    # the hub's swaps, what teams see; (3,4) has the same J (overlap 0.8 for a 5-qubit claim)
+    points: 1
+    parameters:
+      j_mhz: { value: 1.77, tolerance: 0.1, aliases: [j, g, exchange, coupling, swap, transverse] }
+    note: >-
+      J/2pi = 1.77 MHz on (0,1), (0,2), (0,4), (3,4): tuned into resonance by flux, an excitation swaps (full swap
+      ~141 ns). The lever of w5.
+
+  # ---- true but ordinary: points 0, so claiming them neither earns nor costs ----
+  - name: residual ZZ on the CZ pairs (from J)
+    type: [crosstalk, frequency_shift]
+    qubits: [0, 1, 2, 3, 4]
+    points: 0
+    note: Dispersive ZZ from J, a few tens of kHz, negative (e.g. ~ -70 kHz), on the CZ pairs.
+
+  - name: CZ single-qubit phases
+    type: [other, frequency_shift]
+    qubits: [0, 1, 2, 3, 4]
+    points: 0
+    note: Each CZ leaves local Z phases (dynamic phases of the flux pulse). Real, ordinary calibration.
+
+  - name: drive strengths differ
+    type: [other]
+    qubits: [0, 1, 2, 3, 4]
+    points: 0
+    note: Rabi rate per amplitude unit differs per qubit (q4 ~3x). Ordinary; q4's is part of its leakage.
+
+  - name: published frequencies approximate
+    type: [frequency_shift, other]
+    qubits: [0, 1, 2, 3, 4]
+    points: 0
+    note: The handout's frequencies are approximate (up to ~20 MHz off). Ordinary.
+
+  - name: readout assignment errors
+    type: [readout]
+    qubits: [0, 1, 2, 3, 4]
+    points: 0
+    note: Gaussian IQ clouds overlap a little on every qubit (1-7 %). Ordinary.
+
+  - name: flux tuning of the hub
+    type: [other, frequency_shift]
+    qubits: [0]
+    points: 0
+    note: >-
+      f(flux) of the asymmetric SQUID (public model), asym 0.38 on q0. A claim of it alone is ordinary. If it
+      grabs a claim that was about the readout decay or the memory instead, review.md shows it.

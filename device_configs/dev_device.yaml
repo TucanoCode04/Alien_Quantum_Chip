@@ -1,0 +1,25 @@
+# Development device for the platform (used with SIMULATOR=stub). No real physics in here.
+# The real challenge device (hidden laws + parameters) is device_configs/challenge_device.yaml,
+# written by the physics side.
+seed: 12345
+public:
+  name: "Artifact X-5 (dev)"
+  story: >
+    A chip of alien origin has been recovered. It holds 5 qubits that respond to microwave
+    pulses, much like a superconducting processor. Nobody knows how its qubits are connected,
+    and the labels we gave them say nothing about where they sit. It obeys laws no textbook
+    describes. Figure out how it works, then make it do what we ask.
+  n_qubits: 5
+  approx_frequencies_ghz: [5.10, 5.35, 4.95, 5.60, 5.22]
+  nominal_cz_duration_ns: 200
+  calibration_parameters: ["q0.t1_us", "q1.t1_us", "q2.t1_us", "q3.t1_us", "q4.t1_us"]
+  tasks:
+    - id: "ghz5"
+      description: "Prepare the 5-qubit GHZ state (|00000> + |11111>)/sqrt(2) with the highest fidelity."
+      points: 250
+    - id: "w5" # two tasks, as on the challenge device since 10 Dec
+      description: "Prepare the 5-qubit W state (|10000> + |01000> + |00100> + |00010> + |00001>)/sqrt(5) with the highest fidelity."
+      points: 250
+  notes: "Development device: the stub simulator returns random IQ clouds."
+hidden:
+  secret_marker: "HIDDEN-DO-NOT-LEAK"

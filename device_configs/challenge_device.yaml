@@ -1,0 +1,141 @@
+# =====================================================================================================
+# THE CHALLENGE DEVICE (SIMULATOR=physics). SECRET: it holds the answers. It stays in this private repo and is
+# mounted read-only on the server (deploy/README.md); it is never copied into the Docker image, never pasted
+# anywhere public and never shown to the AI of the blind test.
+#
+# Same format as physics_dev_device.yaml (every key is explained there and in docs/physics_notes.pdf). Deliberately
+# DIFFERENT from the dev device in everything a team could carry over: topology, frequencies, which pairs are
+# blockaded and by how much, the memory host and its numbers, which qubit has which anomaly, the clean qubit.
+#
+# Design rules (checked by tests/physics/test_devices.py, which runs on every file in device_configs/ that has
+# a physics `hidden` section): no exchange transition near resonance at flux 0 for any blockade spectator in 0/1;
+# coupled pairs and qubits sharing a neighbour far apart; readout clouds >= 2.5 σ apart; one clean qubit; public
+# frequencies only roughly right; f_base in sync with the textbook circuit.
+#
+# Experiment log: when you change a value, write a line under "CHANGES" at the bottom (what, why, what you saw),
+# then recompute tasks.ghz5.f_base (the test tells you the new value).
+# =====================================================================================================
+
+seed: 308674200456574296474215849347045346951 # 128 random bits (security pass, 9 Dec: a short seed can be brute-forced from a few reports, then every noise draw is known)
+
+public:
+  name: "Artifact X-5"
+  story: >
+    A chip of alien origin has been recovered. It holds 5 qubits that respond to microwave
+    pulses, much like a superconducting processor. Nobody knows how its qubits are connected,
+    and the labels we gave them say nothing about where they sit. It obeys laws no textbook
+    describes. Figure out how it works, then make it do what we ask.
+  n_qubits: 5
+  # Only roughly right (10–40 MHz off the measured lines), so the first job is spectroscopy.
+  approx_frequencies_ghz: [5.48, 5.15, 5.04, 5.33, 4.95]
+  nominal_cz_duration_ns: 200 # must equal hidden.nominal_cz_ns
+  calibration_parameters: ["q0.t1_us", "q1.t1_us", "q2.t1_us", "q3.t1_us", "q4.t1_us"] # buyable readings
+  tasks:
+    - id: "ghz5"
+      description: "Prepare the 5-qubit GHZ state (|00000> + e^(i phi)|11111>)/sqrt(2), any phase phi, with the highest fidelity."
+      points: 350 # P_t in the score; 250 -> 350 on 10 Dec (spec 7.3b)
+    - id: "w5"
+      description: "Prepare the 5-qubit W state (|10000> + |01000> + |00100> + |00010> + |00001>)/sqrt(5), any phase on each term, with the highest fidelity."
+      points: 150 # added 10 Dec, after the first blind AI test; 250 -> 150 (spec 7.3b)
+  notes: ""
+
+hidden:
+  n_levels: 3
+
+  # Roles (one per qubit, like the dev device but all moved). Redesigned 10 Dec after the first blind AI test:
+  #   q0  hub of the layout (3 CZ partners); blockade with q3; readout decay
+  #   q1  memory host (a leaf with no blockade partner: a GHZ must join it through a CZ, two pulses)
+  #   q2  CLEAN: the red herring (no law, no anomaly)
+  #   q3  blockade with q0; TLS defect between q3 and its partner q4
+  #   q4  leakage (strong drive line)
+  qubits:
+    - f_max_ghz: 5.4583
+      alpha_ghz: -0.209
+      asym: 0.38
+      drive_ghz_per_au: 0.058 # π-pulse (40 ns) ≈ 0.40
+      t1_us: 51.0
+      t2_us: 41.0
+      # ANOMALY: READOUT DECAY (spec §5.4): |1> lives 3.5 µs while read (window 800 ns): ~20 % of |1> shots
+      # decay inside the window and land on a streak towards |0>. Notes §15.2
+      readout:
+        { centers: [[-0.31, 0.95], [0.89, 0.40], [0.62, -0.83]], sigma: 0.35, decay_us: 3.5, window_ns: 800.0 }
+    - f_max_ghz: 5.1716
+      alpha_ghz: -0.268 # large |α|: keeps q1's 1→2 line (4.904) away from q4 (4.930–4.975), both on the hub
+      asym: 0.43
+      drive_ghz_per_au: 0.050 # π-pulse (40 ns) ≈ 0.47
+      t1_us: 66.0
+      t2_us: 52.0
+      readout: { centers: [[0.74, -0.68], [-0.83, -0.47], [0.05, 0.99]], sigma: 0.37 }
+    - f_max_ghz: 5.0614
+      alpha_ghz: -0.224
+      asym: 0.41
+      drive_ghz_per_au: 0.056 # π-pulse (40 ns) ≈ 0.42
+      t1_us: 58.0
+      t2_us: 47.0
+      readout: { centers: [[1.02, 0.18], [-0.35, 0.92], [-0.79, -0.63]], sigma: 0.33 }
+    - f_max_ghz: 5.3097
+      alpha_ghz: -0.203
+      asym: 0.35
+      drive_ghz_per_au: 0.063 # π-pulse (40 ns) ≈ 0.37
+      t1_us: 42.0
+      t2_us: 33.0
+      readout: { centers: [[-0.88, 0.29], [0.47, -0.86], [0.96, 0.41]], sigma: 0.36 }
+      # ANOMALY: TLS DEFECT (spec §5.4) at 5.142 GHz, between q3 (5.31) and its CZ partner q4 (4.93): tuning q3
+      # down onto q4 for a swap crosses it. T1 0.4 µs at the peak, FWHM 3 MHz; at flux 0 (168 MHz away) it
+      # shortens T1 by 0.8 % (42 → 41.7 µs, inside a calibration report's noise). Notes §15.1
+      tls: { f_ghz: 5.142, fwhm_mhz: 3.0, t1_us_at_peak: 0.4 }
+    - f_max_ghz: 4.9302
+      alpha_ghz: -0.195
+      asym: 0.47
+      # ANOMALY: LEAKAGE (spec §5.4): a strong drive line (π-pulses down to ~5.5 ns = amp 1) and a small |α|:
+      # without DRAG P2 ≈ 0.04 at 8 ns, 0.16 at 6 ns: a third IQ cloud. DRAG at β = −1/(2πα) = 0.82 ns: P2 < 0.004
+      # (the literal −1/α = 5.1 ns makes it worse). Notes §15.3
+      drive_ghz_per_au: 0.17 # π-pulse (40 ns) ≈ 0.14
+      t1_us: 74.0
+      t2_us: 60.0
+      readout: { centers: [[0.15, -1.00], [0.90, 0.48], [-0.94, 0.36]], sigma: 0.32 }
+
+  # THE SECRET LAYOUT: a "T" with q0 as hub: q2, q1, q4 hang on q0, and q3 on q4. Any order.
+  cz_pairs: [[2, 0], [0, 4], [0, 1], [4, 3]]
+  nominal_cz_ns: 200.0
+
+  zz: []
+
+  # J = 1.77 MHz on every CZ pair ↔ T_nom = π/(√2 J) = 200 ns.                                     Notes §7.1
+  exchange: [[2, 0, 0.00177], [0, 4, 0.00177], [0, 1, 0.00177], [4, 3, 0.00177]]
+  exchange_cut: 20.0
+
+  # HIDDEN LAW: the BLOCKADE (spec §5.1). One pair since 10 Dec: the hub q0 with the tail q3 (they share the
+  # neighbour q4; not a CZ pair), 20 MHz. Subtler than the first design (65 and 45 MHz, solved by the blind AI in
+  # minutes): a 40 ns pulse is ~25 MHz wide, so with the partner in |1> a 40 ns π-pulse at the normal line still
+  # partly hits (it looks like miscalibration or ZZ), and the native conditional gate needs a selective pulse
+  # (≳ 80 ns) to be clean. Numbers in the CHANGES line below.
+  blockade: [[0, 3, 0.020]]
+
+  # HIDDEN LAW: MEMORY (spec §5.2) on q1, a leaf with only one CZ partner and no blockade partner, so no GHZ can
+  # pulse it just once at the very end (the blind AI's way round the memory on q2). χ_g 8 MHz (period 125 ns);
+  # κ = 0.03: a 40 ns π/2-pulse (amp 0.23) excites g with ε ≈ 0.24, a π-pulse ≈ 0.43; g decays in 4 µs.
+  memory: { host: 1, chi_ghz: 0.008, absorb_per_au_ns: 0.03, t1_us: 4.0 }
+
+  # f_base = simulator.textbook_fidelity("ghz5", params); tests/physics/test_m6.py fails if it is stale.
+  # Textbook GHZ: 0.920 without the laws, 0.713 with the memory only, 0.353 with the blockade only, 0.275 with
+  # both: below the empty circuit, so the effective F_base is 0.5, as on the dev device.
+  # W (added 10 Dec): the textbook split-step circuit (3 CZs per tree edge, ~2.7 µs) keeps most of its fidelity
+  # here: W lives in the single-excitation states, where the blockade (n0·n3) barely acts, so F_base is high.
+  # A team that hops the excitation by flux (exchange J, as a real transmon lab does) reaches ~0.985.
+  tasks:
+    ghz5: { f_base: 0.2746 }
+    w5: { f_base: 0.7961 }
+
+# CHANGES (newest first): date, who, what, why, what we saw
+# - 2026-12-10 Davide: REDESIGN after the first blind AI test (it solved the chip in ~26 min, F' 0.949 at Q 136:
+#   the 65/45 MHz blockade showed in one 20-query screen and gave a clean 40 ns CNOT; it dodged the memory on q2
+#   by joining q2 last with one blockade pulse). Now: memory on q1 (κ 0.013 → 0.03), q2 clean, the blockade only
+#   on (0,3) at 20 MHz (was 65; the (2,4) pair removed). Seen with the engine, the AI's strategy on the new chip:
+#   without the memory F' 0.93; with it 0.47–0.80 depending on the CZ window's length; understood (10 ns pulses on
+#   q1, window matched to the 125 ns memory period) ≈ 0.86. Blockade CNOT 0→3: F' 0.51 with a 40 ns pulse, 0.84
+#   with 80 ns. Textbook GHZ 0.275 (F_base stays 0.5).
+# - 2026-12-09 Davide: seed → 128 random bits (security pass). Comments corrected after the independent black-box
+#   test: blockade leak 2e-5 / 0.45 % at 40 ns (was 0.3 / 0.7 %), DRAG β = −1/(2πα), TLS tail 0.8 % at flux 0.
+# - 2026-12-08 Davide: first version (M7). q1 α −0.216 → −0.268 before committing: its 1→2 line was 19–26 MHz
+#   from q4 (both on the hub q0), a next-nearest-neighbour transition the engine neglects.

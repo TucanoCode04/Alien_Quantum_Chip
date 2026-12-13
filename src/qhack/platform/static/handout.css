@@ -1,0 +1,126 @@
+/* The handout page (/handout): the alien palette from alien.css, but a page made for reading. */
+body.manual {
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-size: 17px; line-height: 1.65; color: #d7f5e8;
+}
+
+/* ---------- top bar ---------- */
+.hbar {
+  position: sticky; top: 0; z-index: 5;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px;
+  padding: 12px 28px; background: rgba(3, 7, 10, 0.94); border-bottom: 1px solid var(--line);
+  backdrop-filter: blur(6px);
+}
+.hbar__home {
+  font-family: var(--display); font-weight: 900; letter-spacing: 0.12em; font-size: 0.95rem;
+  color: #eafff5; text-decoration: none; text-shadow: 0 0 8px rgba(61, 255, 168, 0.6);
+}
+.hbar__sub { font-family: var(--mono); color: var(--violet); letter-spacing: 0.15em; font-size: 0.85rem; }
+.hbar__actions { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px; }
+.hbtn {
+  font-family: var(--display); font-size: 0.68rem; letter-spacing: 0.14em; font-weight: 700;
+  color: var(--green); text-decoration: none; padding: 8px 12px; cursor: pointer;
+  border: 1px solid var(--line); background: rgba(61, 255, 168, 0.04);
+}
+.hbtn:hover, .hbtn:focus-visible { background: rgba(61, 255, 168, 0.14); color: #eafff5; outline: none; }
+
+/* ---------- layout: contents on the left, the text on the right ---------- */
+.hlayout {
+  display: grid; grid-template-columns: 270px minmax(0, 1fr); gap: 44px;
+  max-width: 1240px; margin: 0 auto; padding: 30px 28px 80px;
+}
+.toc {
+  position: sticky; top: 76px; align-self: start; max-height: calc(100vh - 96px); overflow-y: auto;
+  font-family: var(--mono); font-size: 0.86rem; line-height: 1.45; padding-right: 6px;
+}
+.toc__title { color: var(--violet); letter-spacing: 0.25em; font-size: 0.75rem; margin: 0 0 10px; }
+.toc ul { list-style: none; margin: 0; padding: 0; }
+.toc li { margin: 2px 0; }
+.toc ul ul { margin: 2px 0 8px 12px; padding-left: 10px; border-left: 1px dashed var(--line); font-size: 0.8rem; }
+.toc a { color: var(--dim); text-decoration: none; display: block; padding: 2px 6px; border-left: 2px solid transparent; }
+.toc a:hover { color: var(--text); }
+.toc a.on { color: var(--green); border-left-color: var(--green); background: rgba(61, 255, 168, 0.06); }
+
+@media (max-width: 900px) {
+  .hlayout { grid-template-columns: 1fr; gap: 10px; padding: 18px 16px 60px; }
+  .toc { position: static; max-height: none; border: 1px solid var(--line); padding: 12px 14px; }
+  .toc ul ul { display: none; } /* on a phone: the 10 sections only */
+  .hbar { position: static; padding: 10px 16px; } /* on a phone it would cover the text */
+  .hbar__actions { margin-left: 0; }
+  .hbtn { font-size: 0.62rem; padding: 6px 9px; }
+  .doc h2, .doc h3 { scroll-margin-top: 10px; }
+}
+
+/* ---------- the text ---------- */
+.doc { max-width: 860px; min-width: 0; }
+.doc h1 {
+  font-size: clamp(1.7rem, 3.4vw, 2.5rem); line-height: 1.15; margin: 0 0 22px;
+}
+.doc h2 {
+  font-family: var(--display); font-weight: 700; font-size: 1.35rem; letter-spacing: 0.06em; color: var(--green);
+  margin: 46px 0 14px; padding-bottom: 8px; border-bottom: 1px dashed var(--line);
+  text-shadow: 0 0 10px rgba(61, 255, 168, 0.35); scroll-margin-top: 80px;
+}
+.doc h3 {
+  font-family: var(--mono); font-weight: normal; font-size: 1.12rem; color: var(--violet); letter-spacing: 0.04em;
+  margin: 30px 0 10px; scroll-margin-top: 80px;
+}
+.doc p, .doc li { color: #d7f5e8; }
+.doc strong { color: #f2fff9; }
+.doc a { color: var(--green); text-underline-offset: 3px; overflow-wrap: anywhere; }
+.doc a:hover { color: #8affcc; }
+.doc hr { border: 0; border-top: 1px dashed var(--line); margin: 34px 0; }
+.doc ul, .doc ol { padding-left: 1.4em; }
+.doc li { margin: 4px 0; }
+.doc blockquote {
+  margin: 0 0 22px; padding: 14px 20px; background: rgba(179, 107, 255, 0.08);
+  border-left: 3px solid var(--violet); color: #efe3ff;
+}
+.doc blockquote p { margin: 0; color: inherit; }
+
+.doc code {
+  font-family: var(--mono); font-size: 0.92em; color: #b9ffdc;
+  background: rgba(61, 255, 168, 0.08); padding: 1px 5px; border-radius: 3px;
+}
+.doc pre {
+  position: relative; margin: 14px 0 20px; padding: 16px 18px; overflow-x: auto;
+  background: #020507; border: 1px solid var(--line); border-left: 3px solid var(--green-dim);
+  line-height: 1.5;
+}
+.doc pre code { background: none; padding: 0; color: #c9f7e2; font-size: 0.9rem; white-space: pre; }
+.copy {
+  position: absolute; top: 6px; right: 6px; cursor: pointer;
+  font-family: var(--mono); font-size: 0.72rem; letter-spacing: 0.12em;
+  color: var(--dim); background: rgba(3, 7, 10, 0.9); border: 1px solid var(--line); padding: 3px 8px;
+}
+.copy:hover, .copy:focus-visible { color: var(--green); outline: none; }
+
+.table-wrap { overflow-x: auto; margin: 14px 0 22px; border: 1px solid var(--line); }
+.doc table { border-collapse: collapse; width: 100%; font-size: 0.93rem; }
+.doc th {
+  text-align: left; font-family: var(--mono); font-weight: normal; letter-spacing: 0.08em;
+  color: var(--green); background: rgba(61, 255, 168, 0.07); padding: 8px 12px;
+}
+.doc td { padding: 7px 12px; border-top: 1px solid rgba(61, 255, 168, 0.1); vertical-align: top; }
+.doc tbody tr:nth-child(even) td { background: rgba(255, 255, 255, 0.02); }
+
+/* ---------- print / save as PDF ---------- */
+@media print {
+  @page { margin: 16mm 14mm; }
+  html, body.manual { background: #fff !important; color: #000 !important; font-size: 11pt; }
+  .hbar, .toc, .copy, .crt { display: none !important; }
+  .hlayout { display: block; padding: 0; max-width: none; }
+  .doc { max-width: none; }
+  .doc h1, .doc h2, .doc h3, .doc p, .doc li, .doc strong, .doc blockquote, .doc td, .doc th, .doc a {
+    color: #000 !important; text-shadow: none !important;
+  }
+  .doc h2 { break-after: avoid; border-bottom-color: #999; }
+  .doc h3 { break-after: avoid; }
+  .doc pre, .doc .table-wrap, .doc blockquote { break-inside: avoid; }
+  .doc pre { background: #f5f5f5 !important; border: 1px solid #bbb; white-space: pre-wrap; }
+  .doc pre code, .doc code { color: #000 !important; background: none !important; white-space: pre-wrap; }
+  .doc blockquote { background: #f3eefa !important; border-left-color: #888; }
+  .table-wrap { overflow: visible; border-color: #bbb; }
+  .doc th { background: #eee !important; }
+  .doc td { border-top-color: #ccc; }
+}

@@ -1,0 +1,226 @@
+/* The Alien Quantum Chip: dark alien skin for Swagger UI 5 (/docs). */
+@import url("https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Share+Tech+Mono&display=swap");
+
+:root {
+  --void: #03070a;
+  --void-2: #071118;
+  --void-3: #0c1a22;
+  --green: #3dffa8;
+  --green-dim: #1f8a5c;
+  --violet: #b36bff;
+  --amber: #ffb347;
+  --red: #ff4d6d;
+  --cyan: #4de3ff;
+  --text: #c9f7e2;
+  --dim: #6f9c88;
+  --line: rgba(61, 255, 168, 0.22);
+  --mono: "Share Tech Mono", ui-monospace, monospace;
+  --display: "Orbitron", "Share Tech Mono", sans-serif;
+}
+
+html, body { background: var(--void); }
+body {
+  margin: 0;
+  background:
+    radial-gradient(ellipse at 85% 0%, rgba(179, 107, 255, 0.14), transparent 50%),
+    linear-gradient(rgba(61, 255, 168, 0.04) 1px, transparent 1px) 0 0 / 40px 40px,
+    linear-gradient(90deg, rgba(61, 255, 168, 0.04) 1px, transparent 1px) 0 0 / 40px 40px,
+    var(--void);
+  background-attachment: fixed;
+}
+body::after { /* scanlines */
+  content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 9999;
+  background: repeating-linear-gradient(to bottom, rgba(0, 0, 0, 0.18) 0 1px, transparent 1px 3px);
+}
+
+/* ---------- our banner ---------- */
+.alien-banner {
+  position: sticky; top: 0; z-index: 100;
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  padding: 12px 28px; background: rgba(3, 7, 10, 0.92); backdrop-filter: blur(6px);
+  border-bottom: 1px solid var(--line); font-family: var(--mono);
+}
+.alien-banner__home {
+  font-family: var(--display); font-weight: 900; letter-spacing: 0.14em; font-size: 0.95rem;
+  color: var(--green); text-decoration: none; text-shadow: 0 0 10px rgba(61, 255, 168, 0.55);
+}
+.alien-banner__sub { color: var(--violet); letter-spacing: 0.18em; font-size: 0.8rem; }
+.alien-banner__status { margin-left: auto; color: var(--green); font-size: 0.75rem; letter-spacing: 0.2em; }
+.alien-banner__status i {
+  display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--green);
+  margin-right: 8px; box-shadow: 0 0 8px var(--green); animation: alienblink 1.6s steps(1) infinite;
+}
+@keyframes alienblink { 50% { opacity: 0.2; } }
+
+/* ---------- base ---------- */
+.swagger-ui, .swagger-ui * { font-family: var(--mono) !important; }
+.swagger-ui { color: var(--text); }
+.swagger-ui .wrapper { max-width: 1180px; }
+.swagger-ui .topbar { display: none; }
+.swagger-ui a { color: var(--cyan); }
+.swagger-ui p, .swagger-ui li, .swagger-ui td, .swagger-ui label, .swagger-ui span,
+.swagger-ui .markdown p, .swagger-ui .renderedMarkdown p, .swagger-ui table thead tr th,
+.swagger-ui table thead tr td, .swagger-ui .parameter__name, .swagger-ui .parameter__type,
+.swagger-ui .response-col_status, .swagger-ui .response-col_links, .swagger-ui .tab li,
+.swagger-ui .opblock-description-wrapper p, .swagger-ui .opblock-external-docs-wrapper p,
+.swagger-ui .opblock-title_normal p, .swagger-ui .model, .swagger-ui .prop-type,
+.swagger-ui .model-title, .swagger-ui section h3, .swagger-ui .btn, .swagger-ui select {
+  color: var(--text);
+}
+.swagger-ui .parameter__in, .swagger-ui .prop-format { color: var(--dim); }
+.swagger-ui .parameter__name.required span, .swagger-ui .parameter__name.required::after { color: var(--red); }
+.swagger-ui code, .swagger-ui .markdown code, .swagger-ui .renderedMarkdown code {
+  background: rgba(179, 107, 255, 0.14); color: var(--violet); border-radius: 0; padding: 1px 5px;
+}
+
+/* ---------- info block ---------- */
+.swagger-ui .info { margin: 36px 0 24px; }
+.swagger-ui .info .title {
+  font-family: var(--display) !important; font-weight: 900; letter-spacing: 0.06em; font-size: 2.4rem;
+  color: #eafff5; text-shadow: 0 0 6px rgba(61, 255, 168, 0.7), 0 0 26px rgba(61, 255, 168, 0.3);
+}
+.swagger-ui .info .title small { background: var(--violet); border-radius: 0; }
+.swagger-ui .info .title small pre { color: var(--void); }
+.swagger-ui .info .title small.version-stamp { background: var(--green-dim); }
+.swagger-ui .info .description, .swagger-ui .info .description p {
+  color: var(--text); font-size: 15px; line-height: 1.65;
+}
+.swagger-ui .info .description {
+  border-left: 3px solid var(--violet); padding: 6px 0 6px 18px; background: rgba(179, 107, 255, 0.05);
+}
+
+/* ---------- authorize bar ---------- */
+.swagger-ui .scheme-container {
+  background: transparent; box-shadow: none; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
+  padding: 16px 0;
+}
+.swagger-ui .btn {
+  border-radius: 0; box-shadow: none; background: transparent; border: 1px solid var(--line);
+  letter-spacing: 0.1em; transition: background 0.2s, box-shadow 0.2s;
+}
+.swagger-ui .btn:hover { background: rgba(61, 255, 168, 0.1); box-shadow: 0 0 14px rgba(61, 255, 168, 0.25); }
+.swagger-ui .btn.authorize { color: var(--green); border-color: var(--green); }
+.swagger-ui .btn.authorize svg, .swagger-ui .authorization__btn svg { fill: var(--green); }
+.swagger-ui .unlocked svg, .swagger-ui .authorization__btn.unlocked svg { fill: var(--amber); }
+.swagger-ui .btn.execute { background: var(--green); color: var(--void); border-color: var(--green); font-weight: bold; }
+.swagger-ui .btn.execute:hover { background: #8affcc; }
+.swagger-ui .btn-group .btn:last-child { border-color: var(--line); }
+.swagger-ui .btn.cancel { color: var(--red); border-color: var(--red); }
+.swagger-ui .try-out__btn { color: var(--amber); border-color: var(--amber); }
+
+/* ---------- tag sections ---------- */
+.swagger-ui .opblock-tag {
+  font-family: var(--display) !important; color: var(--green); letter-spacing: 0.2em; font-size: 1rem;
+  text-transform: uppercase; border-bottom: 1px dashed var(--line);
+}
+.swagger-ui .opblock-tag:hover { background: rgba(61, 255, 168, 0.04); }
+.swagger-ui .opblock-tag small { color: var(--dim); font-family: var(--mono) !important; letter-spacing: 0; text-transform: none; }
+.swagger-ui .expand-operation svg, .swagger-ui .opblock-control-arrow svg,
+.swagger-ui .opblock-tag svg, .swagger-ui .arrow, .swagger-ui .model-toggle::after { fill: var(--green); }
+
+/* ---------- operations ---------- */
+.swagger-ui .opblock {
+  border-radius: 0; box-shadow: none; background: rgba(7, 17, 24, 0.88) !important;
+  border: 1px solid var(--line) !important; border-left-width: 3px !important;
+}
+.swagger-ui .opblock .opblock-summary { border-color: var(--line) !important; }
+.swagger-ui .opblock .opblock-summary-method {
+  border-radius: 0; min-width: 76px; font-weight: bold; letter-spacing: 0.1em; text-shadow: none;
+  background: transparent !important; border: 1px solid currentColor;
+}
+.swagger-ui .opblock .opblock-summary-path, .swagger-ui .opblock .opblock-summary-path__deprecated,
+.swagger-ui .opblock .opblock-summary-operation-id { color: #eafff5; }
+.swagger-ui .opblock .opblock-summary-description { color: var(--dim); }
+.swagger-ui .opblock .opblock-section-header {
+  background: rgba(3, 7, 10, 0.7); box-shadow: none; border-bottom: 1px solid var(--line);
+}
+.swagger-ui .opblock .opblock-section-header h4, .swagger-ui .opblock-title_normal { color: var(--green); }
+
+.swagger-ui .opblock.opblock-get    { border-left-color: var(--green) !important; }
+.swagger-ui .opblock.opblock-get    .opblock-summary-method { color: var(--green); }
+.swagger-ui .opblock.opblock-post   { border-left-color: var(--violet) !important; }
+.swagger-ui .opblock.opblock-post   .opblock-summary-method { color: var(--violet); }
+.swagger-ui .opblock.opblock-put    { border-left-color: var(--amber) !important; }
+.swagger-ui .opblock.opblock-put    .opblock-summary-method { color: var(--amber); }
+.swagger-ui .opblock.opblock-delete { border-left-color: var(--red) !important; }
+.swagger-ui .opblock.opblock-delete .opblock-summary-method { color: var(--red); }
+.swagger-ui .opblock:hover { box-shadow: 0 0 18px rgba(61, 255, 168, 0.08); }
+
+/* ---------- inputs ---------- */
+.swagger-ui input[type="text"], .swagger-ui input[type="password"], .swagger-ui input[type="search"],
+.swagger-ui input[type="email"], .swagger-ui input[type="file"], .swagger-ui textarea, .swagger-ui select {
+  background: var(--void) !important; color: var(--green) !important; border: 1px solid var(--line) !important;
+  border-radius: 0 !important; box-shadow: none !important;
+}
+.swagger-ui input:focus, .swagger-ui textarea:focus, .swagger-ui select:focus {
+  outline: 1px solid var(--green) !important; box-shadow: 0 0 12px rgba(61, 255, 168, 0.25) !important;
+}
+.swagger-ui select { background-image: none !important; }
+.swagger-ui .body-param__text { min-height: 180px; }
+.swagger-ui .parameters-col_description input { max-width: 100%; }
+
+/* ---------- tables, responses, code ---------- */
+.swagger-ui table thead tr th, .swagger-ui table thead tr td,
+.swagger-ui .responses-inner h4, .swagger-ui .responses-inner h5 { color: var(--dim); border-color: var(--line); }
+.swagger-ui .response-col_status { color: var(--amber); }
+.swagger-ui .responses-inner { background: transparent; }
+.swagger-ui .highlight-code, .swagger-ui .microlight, .swagger-ui pre.microlight,
+.swagger-ui .example, .swagger-ui .highlight-code > .microlight {
+  background: #010406 !important; border: 1px solid var(--line); border-radius: 0 !important;
+}
+.swagger-ui .microlight code, .swagger-ui pre.microlight span { font-size: 13px; }
+.swagger-ui .copy-to-clipboard { background: var(--void-3); border-radius: 0; }
+.swagger-ui .copy-to-clipboard button { filter: invert(1) hue-rotate(120deg); }
+.swagger-ui .download-contents { background: var(--violet); color: var(--void); border-radius: 0; }
+.swagger-ui .live-responses-table .response-col_status { color: var(--green); }
+.swagger-ui .request-url pre, .swagger-ui .curl-command pre { color: var(--green); }
+
+/* tabs (Example Value / Schema) */
+.swagger-ui .tab li button.tablinks { color: var(--dim); }
+.swagger-ui .tab li.active button.tablinks, .swagger-ui .tab li:first-of-type::after { color: var(--green); }
+.swagger-ui .tab li:first-of-type::after { background: var(--line); }
+
+/* models */
+.swagger-ui section.models { border: 1px solid var(--line); border-radius: 0; }
+.swagger-ui section.models h4, .swagger-ui section.models h4 span { color: var(--green); }
+.swagger-ui section.models .model-container { background: rgba(7, 17, 24, 0.7); border-radius: 0; }
+.swagger-ui .model-box { background: transparent; }
+.swagger-ui .model .property.primitive, .swagger-ui .model-hint { color: var(--dim); }
+.swagger-ui .prop-type { color: var(--violet); }
+.swagger-ui .json-schema-2020-12, .swagger-ui .json-schema-2020-12__title,
+.swagger-ui .json-schema-2020-12-keyword__name, .swagger-ui .json-schema-2020-12-keyword__value {
+  background: transparent !important; color: var(--text) !important;
+}
+.swagger-ui .json-schema-2020-12__attribute--primary { color: var(--violet) !important; }
+.swagger-ui .json-schema-2020-12-accordion, .swagger-ui .json-schema-2020-12-expand-deep-button {
+  background: transparent !important; color: var(--green) !important;
+}
+.swagger-ui .json-schema-2020-12-accordion__icon svg { fill: var(--green) !important; }
+
+/* ---------- auth modal ---------- */
+.swagger-ui .dialog-ux .backdrop-ux { background: rgba(0, 0, 0, 0.75); }
+.swagger-ui .dialog-ux .modal-ux {
+  background: var(--void-2); border: 1px solid var(--green); border-radius: 0;
+  box-shadow: 0 0 40px rgba(61, 255, 168, 0.25);
+}
+.swagger-ui .dialog-ux .modal-ux-header { border-bottom: 1px solid var(--line); }
+.swagger-ui .dialog-ux .modal-ux-header h3 {
+  font-family: var(--display) !important; color: var(--green); letter-spacing: 0.15em;
+}
+.swagger-ui .dialog-ux .modal-ux-header .close-modal svg { fill: var(--green); }
+.swagger-ui .dialog-ux .modal-ux-content h4, .swagger-ui .dialog-ux .modal-ux-content p,
+.swagger-ui .auth-container h4, .swagger-ui .auth-container label { color: var(--text); }
+.swagger-ui .auth-container { border-color: var(--line); }
+
+/* errors / loading */
+.swagger-ui .errors-wrapper { background: rgba(255, 77, 109, 0.08); border: 1px solid var(--red); border-radius: 0; }
+.swagger-ui .errors-wrapper h4, .swagger-ui .errors-wrapper .error-wrapper { color: var(--red); }
+.swagger-ui .loading-container .loading::after { color: var(--green); }
+.swagger-ui .loading-container .loading::before { border-color: var(--line); border-top-color: var(--green); }
+
+::selection { background: var(--violet); color: var(--void); }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: var(--void); }
+::-webkit-scrollbar-thumb { background: var(--green-dim); }
+
+.swagger-ui .microlight span, .swagger-ui pre.microlight code { background: transparent !important; }

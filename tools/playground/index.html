@@ -1,0 +1,778 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Alien chip · physics playground</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Plotly (charts, hover tooltips, 3D Bloch sphere). Needs internet the first time; the browser caches it. -->
+<script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+<style>
+/* Colours by ROLE (dataviz reference palette, dark steps). Levels |0>,|1>,|2> use slots 1–3 (validated all-pairs);
+   qubits q0…q4 use slots 1–5 in fixed order and are always labelled, never colour-only. */
+.viz-root {
+  color-scheme: dark;
+  --surface-0: #111214; --surface-1: #191919; --surface-2: #222326; --border: #33353a;
+  --text-primary: #efefef; --text-secondary: #9c9c9c; --accent: #338ced;
+  --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05; --series-5: #e24d8b;
+  --critical: #eb6263;
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: 13px/1.45 system-ui, "Segoe UI", sans-serif; background: var(--surface-0); color: var(--text-primary); }
+header { display: flex; align-items: center; gap: 16px; padding: 8px 14px; border-bottom: 1px solid var(--border); background: var(--surface-1); }
+header h1 { font-size: 15px; margin: 0; font-weight: 600; letter-spacing: .02em; }
+header .sub { color: var(--text-secondary); }
+header .grow { flex: 1; }
+.layout { display: grid; grid-template-columns: 330px 1fr; height: calc(100vh - 43px); }
+aside { overflow-y: auto; border-right: 1px solid var(--border); background: var(--surface-1); padding: 10px; }
+main { overflow-y: auto; padding: 12px 16px 40px; }
+nav.tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 12px; }
+nav.tabs button { background: var(--surface-2); color: var(--text-secondary); border: 1px solid var(--border); padding: 6px 12px; border-radius: 6px; cursor: pointer; }
+nav.tabs button.on { color: var(--text-primary); border-color: var(--accent); }
+section.tab { display: none; } section.tab.on { display: block; }
+.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; }
+.card h3 { margin: 0 0 6px; font-size: 13px; font-weight: 600; }
+.card p.note, .note { color: var(--text-secondary); margin: 4px 0 8px; font-size: 12px; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; }
+@media (max-width: 1300px) { .grid2, .grid3 { grid-template-columns: 1fr; } }
+.plot { width: 100%; height: 300px; }
+.plot.tall { height: 420px; }
+.controls { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: end; margin-bottom: 8px; }
+label.f { display: flex; flex-direction: column; gap: 2px; color: var(--text-secondary); font-size: 11px; }
+label.f input, label.f select, textarea { background: var(--surface-0); color: var(--text-primary); border: 1px solid var(--border); border-radius: 4px; padding: 4px 6px; font: inherit; }
+label.f input { width: 92px; }
+label.f input.wide { width: 160px; }
+textarea { width: 100%; font: 12px/1.4 Consolas, monospace; }
+button.run { background: var(--accent); color: #fff; border: 0; border-radius: 6px; padding: 6px 14px; cursor: pointer; font-weight: 600; }
+button.ghost { background: transparent; color: var(--text-primary); border: 1px solid var(--border); border-radius: 6px; padding: 5px 10px; cursor: pointer; }
+button:disabled { opacity: .5; cursor: wait; }
+details.q { border: 1px solid var(--border); border-radius: 6px; margin-bottom: 6px; background: var(--surface-2); }
+details.q summary { padding: 6px 8px; cursor: pointer; display: flex; gap: 8px; align-items: center; }
+details.q .body { padding: 4px 8px 8px; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+details.q .body label.f input { width: 100%; }
+.dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: none; }
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-variant-numeric: tabular-nums; }
+.kv span:nth-child(odd) { color: var(--text-secondary); }
+table.t { border-collapse: collapse; font-variant-numeric: tabular-nums; width: 100%; }
+table.t th, table.t td { border-bottom: 1px solid var(--border); padding: 3px 8px; text-align: right; }
+table.t th { color: var(--text-secondary); font-weight: 500; }
+table.t td:first-child, table.t th:first-child { text-align: left; }
+.big { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+#toast { position: fixed; bottom: 14px; right: 14px; max-width: 520px; background: var(--surface-2); border: 1px solid var(--critical); color: var(--text-primary); padding: 10px 12px; border-radius: 8px; display: none; white-space: pre-wrap; }
+#busy { color: var(--text-secondary); }
+dialog { background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--border); border-radius: 10px; width: min(900px, 92vw); }
+svg text { fill: var(--text-primary); font-size: 12px; }
+.legend-inline { display: flex; gap: 14px; flex-wrap: wrap; color: var(--text-secondary); font-size: 12px; margin: 2px 0 6px; }
+.legend-inline span { display: inline-flex; gap: 6px; align-items: center; }
+</style>
+</head>
+<body class="viz-root">
+<header>
+  <h1>Alien chip · physics playground</h1>
+  <span class="sub" id="devpath"></span>
+  <span class="grow"></span>
+  <span id="busy"></span>
+  <button class="ghost" id="btn-reload" title="Discard edits, reload the device file">Reload file</button>
+  <button class="ghost" id="btn-export" title="The hidden section as YAML, to paste in the device file">Export YAML</button>
+</header>
+
+<div class="layout">
+<aside>
+  <div class="note">HIDDEN parameters (never show this page to participants). Edits apply to the next computation;
+    the file on disk is never changed. Physics: <b>docs/physics_notes.pdf</b>.</div>
+  <div id="params"></div>
+  <div class="card">
+    <h3>Chip-wide</h3>
+    <div class="controls">
+      <label class="f">levels<select id="g-levels"><option>3</option><option>2</option></select></label>
+      <label class="f">nominal CZ (ns)<input id="g-cznom" type="number" step="1"></label>
+    </div>
+    <label class="f">CZ pairs (the secret layout), e.g. 0-2, 2-4<input id="g-czpairs" class="wide" style="width:100%"></label>
+    <label class="f" style="margin-top:6px">static ZZ, e.g. 0-2:0.0003, 1-3:0.03 (GHz)<input id="g-zz" class="wide" style="width:100%"></label>
+    <label class="f" style="margin-top:6px">exchange J on CZ pairs, e.g. 0-2:0.00177 (GHz)<input id="g-exchange" class="wide" style="width:100%"></label>
+    <label class="f" style="margin-top:6px">BLOCKADE χ (hidden law), e.g. 2-3:0.05 (GHz)<input id="g-blockade" class="wide" style="width:100%"></label>
+    <label class="f" style="margin-top:6px">MEMORY (hidden law): host:χ_g(GHz):κ(per a.u.·ns):T1_g(µs), e.g. 4:0.006:0.016:3 (blank = off)<input id="g-memory" class="wide" style="width:100%"></label>
+    <label class="f" style="margin-top:6px">exchange cut (near if gap &lt; cut·J)<input id="g-cut" type="number" step="1"></label>
+  </div>
+</aside>
+
+<main>
+<nav class="tabs" id="tabs"></nav>
+
+<!-- ============================== CHIP MAP ============================== -->
+<section class="tab" id="tab-chip" data-title="Chip map">
+  <div class="grid2">
+    <div class="card"><h3>Layout: who is coupled to whom</h3>
+      <p class="note">Solid grey = CZ pair (hidden <code>cz_pairs</code>), labelled with its exchange J. Dashed pink = BLOCKADE pair (χ).
+        Dashed yellow = static ZZ (label in MHz).
+        Click a qubit to select it in the other tabs. The labels are the scrambled ones teams see.</p>
+      <svg id="chip-svg" viewBox="0 0 520 330" style="width:100%;height:330px"></svg>
+    </div>
+    <div class="card"><h3>Tuning curves f(φ): where each qubit can go</h3>
+      <p class="note">Solid = 0→1, dashed = 1→2 (lower by |α|). Crossings = flux values where two qubits are resonant.
+        Notes §3.</p>
+      <div id="chip-tuning" class="plot tall"></div>
+    </div>
+  </div>
+  <div class="grid2">
+    <div class="card"><h3>Level diagram at the current flux</h3>
+      <div class="controls"><label class="f">flux of each qubit (comma separated)<input id="chip-flux" class="wide" value="0,0,0,0,0"></label>
+        <button class="run" onclick="runChip()">Update</button></div>
+      <div id="chip-levels" class="plot"></div>
+    </div>
+    <div class="card"><h3>Numbers</h3><div id="chip-table"></div></div>
+  </div>
+  <div class="card"><h3>Couplings at this flux (exchange J, blockade)</h3>
+    <p class="note">For every exchange pair: each transition the exchange drives, its energy gap now (spectators in |0>) and the
+      smallest gap over the blockade spectators' states 0/1. <b>near</b> = gap &lt; cut·J: simulated exactly (swaps, avoided crossings);
+      otherwise only its dispersive shift (ZZ). A transition that is near only through a spectator is a <b>conditional collision</b>:
+      at flux 0 the device must have none (Notes §7.1.1).</p>
+    <div id="chip-couplings"></div>
+  </div>
+</section>
+
+<!-- ============================== THE QUBIT ============================== -->
+<section class="tab" id="tab-transmon" data-title="The qubit (transmon)">
+  <div class="card">
+    <div class="controls">
+      <label class="f">qubit<select class="qsel" id="tm-q" onchange="runTransmon()"></select></label>
+      <label class="f">flux φ<input id="tm-flux" type="range" min="-0.5" max="0.5" step="0.01" value="0" oninput="tmFluxLbl.textContent=this.value;runTransmon()"></label>
+      <span id="tmFluxLbl" class="note">0</span>
+    </div>
+    <p class="note">The full circuit H = 4E<sub>C</sub>n² − E<sub>J</sub>(φ<sub>ext</sub>) cos φ solved exactly (charge basis, 51 states), with E<sub>J</sub>, E<sub>C</sub>
+      chosen so that f01 and α equal this qubit's parameters. The simulator only keeps the 3 lowest levels (Duffing model, Notes §2).</p>
+  </div>
+  <div class="grid2">
+    <div class="card"><h3>Potential and wavefunctions |ψ(φ)|²</h3>
+      <p class="note">Each level drawn at its energy. Levels get closer going up: that gap shrinking is α.</p>
+      <div id="tm-pot" class="plot tall"></div></div>
+    <div class="card"><h3>The same levels in the charge basis</h3>
+      <p class="note">Weight of each Cooper-pair number n: the levels are NOT charge states, they spread over many.</p>
+      <div id="tm-charge" class="plot tall"></div></div>
+  </div>
+  <div class="card"><h3>Circuit parameters</h3><div id="tm-kv" class="kv"></div></div>
+</section>
+
+<!-- ============================== PULSE LAB ============================== -->
+<section class="tab" id="tab-pulse" data-title="Drive pulse lab">
+  <div class="card">
+    <div class="controls">
+      <label class="f">qubit<select class="qsel" id="pl-q" onchange="plDefaults(true); runPulse()"></select></label>
+      <label class="f">amplitude<input id="pl-amp" type="number" step="0.01"></label>
+      <label class="f">frequency (GHz)<input id="pl-f" type="number" step="0.0005"></label>
+      <label class="f">duration (ns)<input id="pl-T" type="number" step="1" value="40"></label>
+      <label class="f">phase (rad)<input id="pl-ph" type="number" step="0.1" value="0"></label>
+      <label class="f">DRAG β (ns)<input id="pl-drag" type="number" step="0.1" value="0"></label>
+      <label class="f">flux before<input id="pl-flux" type="number" step="0.01" value="0"></label>
+      <label class="f">start in |1>?<select id="pl-pre"><option value="0">no</option><option value="1">yes (π first)</option></select></label>
+      <button class="run" onclick="runPulse()">Run</button>
+      <button class="ghost" onclick="plDefaults(true); runPulse()">π-pulse defaults</button>
+    </div>
+    <p class="note">What the qubit receives and how it responds (Notes §5–6). The trajectory is computed with the simulator's own step
+      propagators (decoherence during the pulse is not drawn; it is ~1e-4 here).</p>
+  </div>
+  <div class="grid2">
+    <div class="card"><h3>Envelope: I (Gaussian) and Q (DRAG quadrature)</h3><div id="pl-env" class="plot"></div></div>
+    <div class="card"><h3>What the wire carries (lab frame)</h3>
+      <p class="note">Shown at a 150 MHz carrier so the oscillation is visible; the real carrier is the drive frequency (~5 GHz).</p>
+      <div id="pl-lab" class="plot"></div></div>
+  </div>
+  <div class="grid2">
+    <div class="card"><h3>Spectrum vs the qubit's transitions</h3>
+      <p class="note">|FT of the envelope|, relative to the drive frequency. Where it overlaps 1→2 the pulse leaks into |2>.
+        Shorter pulse = wider spectrum.</p>
+      <div id="pl-spec" class="plot"></div></div>
+    <div class="card"><h3>Populations during the pulse</h3><div id="pl-pops" class="plot"></div></div>
+  </div>
+  <div class="grid2">
+    <div class="card"><h3>Bloch-sphere trajectory (0–1 subspace)</h3>
+      <p class="note">Leakage to |2> pulls the point inside the sphere.</p>
+      <div id="pl-bloch" class="plot tall"></div></div>
+    <div class="card"><h3>Summary</h3><div id="pl-kv" class="kv"></div></div>
+  </div>
+</section>
+
+<!-- ============================== EXPERIMENTS ============================== -->
+<section class="tab" id="tab-sweep" data-title="Experiments (sweeps)">
+  <div class="card">
+    <div class="controls">
+      <label class="f">experiment<select id="sw-kind" onchange="swDefaults()">
+        <option value="rabi_amp">Rabi (amplitude)</option><option value="rabi_duration">Rabi (duration)</option>
+        <option value="spectroscopy">Spectroscopy</option><option value="ramsey">Ramsey</option>
+        <option value="t1">T1 decay</option><option value="echo">Hahn echo</option>
+        <option value="drag">DRAG scan</option><option value="cz_phase">CZ conditional phase</option>
+        <option value="blockade">Blockade: spectroscopy with control in |0> / |1></option>
+        <option value="swap">Exchange swap (tune into resonance)</option>
+        <option value="memory">Memory: k identical pulses</option>
+        <option value="memory_fade">Memory: fading after a pump</option>
+        <option value="t1_vs_freq">T1 vs frequency (TLS defect)</option></select></label>
+      <label class="f">qubit<select class="qsel" id="sw-q" onchange="swDefaults()"></select></label>
+      <label class="f">control / partner<select class="qsel" id="sw-c"></select></label>
+      <label class="f">from<input id="sw-a" type="number"></label>
+      <label class="f">to<input id="sw-b" type="number"></label>
+      <label class="f">points<input id="sw-n" type="number" value="61"></label>
+      <label class="f">pulse (ns)<input id="sw-T" type="number" value="40"></label>
+      <label class="f">amplitude (blank = π)<input id="sw-amp" type="number" step="0.01"></label>
+      <label class="f">detuning (MHz): Ramsey / swap<input id="sw-det" type="number" value="1"></label>
+      <label class="f">isolate qubit(s)<select id="sw-iso"><option value="1">yes (fast)</option><option value="0">no (full chip)</option></select></label>
+      <button class="run" onclick="runSweep()">Run</button>
+    </div>
+    <p class="note" id="sw-help"></p>
+  </div>
+  <div class="card"><h3 id="sw-title">Result</h3>
+    <p class="note">Markers = simulator. Dashed grey = textbook two-level formula (Notes §5, §8). A gap between them is physics the
+      formula ignores (|2>, finite pulse width, decoherence) or a bug.</p>
+    <div id="sw-plot" class="plot tall"></div><div id="sw-kv" class="kv"></div></div>
+</section>
+
+<!-- ============================== FLUX MAP ============================== -->
+<section class="tab" id="tab-flux" data-title="Flux spectroscopy map">
+  <div class="card">
+    <div class="controls">
+      <label class="f">qubit<select class="qsel" id="fm-q" onchange="fmDefaults()" title="the frequency range adapts to the qubit"></select></label>
+      <label class="f">freq from (GHz)<input id="fm-fa" type="number" step="0.01"></label>
+      <label class="f">to<input id="fm-fb" type="number" step="0.01"></label>
+      <label class="f">freq points<input id="fm-nf" type="number" value="301"></label>
+      <label class="f">flux points<input id="fm-nx" type="number" value="81"></label>
+      <label class="f">amplitude<input id="fm-amp" type="number" step="0.01"></label>
+      <label class="f">duration (ns)<input id="fm-T" type="number" value="16"></label>
+      <button class="run" onclick="runFlux()">Run</button>
+    </div>
+    <p class="note">What a team would do to map the tuning curve: drive at each (flux, frequency) and record P(excited). Overlay:
+      the analytic f01(φ) (solid) and the two-photon 0→2 line at f01 + α/2 (dashed), visible with strong drive.</p>
+  </div>
+  <div class="card"><div id="fm-plot" class="plot tall" style="height:520px"></div></div>
+</section>
+
+<!-- ============================== READOUT ============================== -->
+<section class="tab" id="tab-readout" data-title="Readout">
+  <div class="card"><div class="controls">
+    <label class="f">qubit<select class="qsel" id="ro-q" onchange="runReadout()"></select></label>
+    <label class="f">shots per level<input id="ro-n" type="number" value="500"></label>
+    <label class="f">dispersive χ (MHz, illustration)<input id="ro-chi" type="number" value="1" step="0.1"></label>
+    <label class="f">linewidth κ (MHz, illustration)<input id="ro-kappa" type="number" value="2" step="0.1"></label>
+    <button class="run" onclick="runReadout()">Run</button></div>
+    <p class="note">Notes §10. The simulator uses only the IQ centres and σ. The resonator panels below illustrate WHERE those
+      centres come from; their χ, κ, ring-up time are not part of the model.</p>
+  </div>
+  <div class="grid2">
+    <div class="card"><h3>IQ clouds of |0>, |1>, |2> (prepared exactly)</h3><div id="ro-iq" class="plot tall"></div></div>
+    <div class="card"><h3>Assignment (nearest centre) and separation</h3><div id="ro-assign"></div>
+      <p class="note">Row = prepared level, column = assigned level. SNR = distance between centres / σ.</p></div>
+  </div>
+  <div class="grid3">
+    <div class="card"><h3>Resonator transmission |S21|</h3><p class="note">Transmission through the resonator peaks at its frequency, which moves with the qubit level
+      (dispersive shift). The readout tone sits at the probe line.</p><div id="ro-s21" class="plot"></div></div>
+    <div class="card"><h3>Transmitted phase</h3><div id="ro-phase" class="plot"></div></div>
+    <div class="card"><h3>Same tone, three levels → three IQ points</h3><div id="ro-s21iq" class="plot"></div></div>
+  </div>
+  <div class="grid2">
+    <div class="card"><h3>Ring-up: the integrated signal moving to its centre</h3><p class="note">Illustration, resonator time
+      constant ≈ 80 ns.</p><div id="ro-ring" class="plot"></div></div>
+    <div class="card"><h3>Longer integration = smaller σ = fewer errors</h3><p class="note">σ ∝ 1/√t (σ of the model at 1 µs);
+      0↔1 misassignment = ½ erfc(d / 2√2σ).</p><div id="ro-int" class="plot"></div></div>
+  </div>
+</section>
+
+<!-- ============================== CIRCUIT ============================== -->
+<section class="tab" id="tab-circuit" data-title="Circuit (full chip)">
+  <div class="card">
+    <div class="controls">
+      <button class="ghost" onclick="preset('pi')">π on selected qubit</button>
+      <button class="ghost" onclick="preset('bell')">Bell on first CZ pair</button>
+      <button class="ghost" onclick="preset('ghz')">Textbook GHZ5 (the scorer's F_base circuit)</button>
+      <button class="ghost" onclick="preset('idle')">π then 30 µs idle</button>
+      <label class="f">measure<input id="ci-meas" value="0,1,2,3,4"></label>
+      <label class="f">shots<input id="ci-shots" type="number" value="500"></label>
+      <label class="f">seed<input id="ci-seed" type="number" value="1"></label>
+      <button class="run" onclick="runCircuit()">Run</button>
+    </div>
+    <p class="note">Operations exactly as a team sends them to the API (JSON list; validated by the same contract). The page computes
+      π amplitudes from the hidden drive strengths, which teams would have to calibrate.</p>
+    <p class="note" id="ci-info"></p>
+    <textarea id="ci-ops" rows="9"></textarea>
+  </div>
+  <div class="grid2">
+    <div class="card"><h3>Final populations per qubit</h3><div id="ci-pops" class="plot"></div></div>
+    <div class="card"><h3>Most likely joint states</h3><div id="ci-joint" class="plot"></div></div>
+  </div>
+  <div class="grid2">
+    <div class="card"><h3>Timeline</h3><div id="ci-time" class="plot"></div></div>
+    <div class="card"><h3>State summary</h3><div id="ci-kv" class="kv"></div><div id="ci-bloch" style="margin-top:8px"></div></div>
+  </div>
+  <div class="card"><h3>Raw IQ readout (what teams receive)</h3><p class="note">One panel per measured qubit; the title gives the shots nearest to centre 0 / 1 / 2.</p><div id="ci-iq" class="plot tall"></div></div>
+</section>
+</main>
+</div>
+
+<dialog id="dlg"><h3>Hidden section (YAML)</h3>
+  <p class="note">Paste under <code>hidden:</code> in the device file (comments there are kept only if you paste value by value) and add a
+    line under CHANGES: what, why, what you saw.</p>
+  <textarea id="dlg-text" rows="24"></textarea>
+  <div style="display:flex;gap:8px;margin-top:8px"><button class="run" onclick="navigator.clipboard.writeText(document.getElementById('dlg-text').value)">Copy</button>
+    <button class="ghost" onclick="document.getElementById('dlg').close()">Close</button></div>
+</dialog>
+<div id="toast"></div>
+
+<script>
+"use strict";
+// ---------------------------------------------------------------- state & helpers
+const CSS = getComputedStyle(document.body);
+const C = (v) => CSS.getPropertyValue(v).trim();
+const LEVEL = [C("--series-1"), C("--series-2"), C("--series-3")];          // |0>, |1>, |2>
+const QCOL = [1, 2, 3, 4, 5].map((i) => C(`--series-${i}`));                // q0…q4 (labelled everywhere)
+const GREY = C("--text-secondary");
+let H = null;          // the hidden parameters being edited (same structure as the YAML `hidden:`)
+let SEL = 0;           // selected qubit
+const $ = (id) => document.getElementById(id);
+const num = (id) => parseFloat($(id).value);
+const linspace = (a, b, n) => Array.from({ length: n }, (_, i) => (n === 1 ? a : a + (b - a) * i / (n - 1)));
+const fmt = (x, d = 4) => (x === null || x === undefined ? "—" : Number(x).toFixed(d));
+
+const AX = { gridcolor: "#2a2c30", zerolinecolor: "#3a3d42", linecolor: "#3a3d42", color: GREY };
+function layout(extra = {}) {
+  // recessive axes and grid, transparent background, hover on
+  const ax = AX;
+  return Object.assign({
+    paper_bgcolor: "rgba(0,0,0,0)", plot_bgcolor: "rgba(0,0,0,0)", font: { color: C("--text-primary"), size: 12 },
+    margin: { l: 55, r: 15, t: 10, b: 42 }, xaxis: { ...ax }, yaxis: { ...ax },
+    legend: { orientation: "h", y: 1.12, x: 0 }, hovermode: "closest",
+  }, extra, {
+    xaxis: Object.assign({ ...ax }, extra.xaxis || {}), yaxis: Object.assign({ ...ax }, extra.yaxis || {}),
+  });
+}
+const plot = (id, data, lay = {}) => Plotly.react(id, data, layout(lay), { displaylogo: false, responsive: true });
+
+async function api(name, args) {
+  $("busy").textContent = "computing…";
+  try {
+    const r = await fetch(`/api/${name}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ hidden: H, args }) });
+    const body = await r.json();
+    if (!r.ok) throw new Error(typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail, null, 1));
+    $("toast").style.display = "none";
+    return body;
+  } catch (e) {
+    $("toast").textContent = e.message; $("toast").style.display = "block";
+    throw e;
+  } finally { $("busy").textContent = ""; }
+}
+
+// π amplitude for a resonant Gaussian of duration T (area of the lifted Gaussian = 0.5353·T, Notes §5)
+const ampFor = (q, angle = Math.PI, T = 40) => angle / (2 * Math.PI * H.qubits[q].drive_ghz_per_au * 0.53533 * T);
+
+// ---------------------------------------------------------------- parameters sidebar
+const QFIELDS = [
+  ["f_max_ghz", "f_max (GHz)", 0.0001], ["alpha_ghz", "α (GHz)", 0.001], ["asym", "asym d", 0.01],
+  ["drive_ghz_per_au", "drive K (GHz/a.u.)", 0.001], ["t1_us", "T1 (µs, blank=∞)", 1], ["t2_us", "T2 (µs, blank=none)", 1],
+];
+function renderParams() {
+  const box = $("params"); box.innerHTML = "";
+  H.qubits.forEach((q, i) => {
+    const d = document.createElement("details"); d.className = "q"; if (i === SEL) d.open = true;
+    let html = `<summary><span class="dot" style="background:${QCOL[i % 5]}"></span><b>q${i}</b>
+      <span class="note" style="margin:0">${fmt(q.f_max_ghz, 4)} GHz · π≈${fmt(ampFor(i), 2)}</span></summary><div class="body">`;
+    for (const [k, lab, st] of QFIELDS) html += `<label class="f">${lab}<input type="number" step="${st}" data-q="${i}" data-k="${k}" value="${q[k] ?? ""}"></label>`;
+    const ro = q.readout || (q.readout = { centers: [[1, 0], [-1, 0.2], [-0.3, -1]], sigma: 0.35 });
+    html += `<label class="f">readout σ<input type="number" step="0.01" data-q="${i}" data-k="sigma" value="${ro.sigma}"></label>`;
+    html += `<label class="f">centres I,Q ×3<input data-q="${i}" data-k="centers" value="${ro.centers.map((c) => c.join(" ")).join(", ")}"></label>`;
+    d.innerHTML = html + "</div>"; box.appendChild(d);
+  });
+  box.querySelectorAll("input").forEach((el) => el.addEventListener("change", onParam));
+  $("g-levels").value = H.n_levels ?? 3; $("g-cznom").value = H.nominal_cz_ns ?? 200;
+  $("g-czpairs").value = (H.cz_pairs || []).map((p) => p.join("-")).join(", ");
+  $("g-zz").value = (H.zz || []).map((z) => `${z[0]}-${z[1]}:${z[2]}`).join(", ");
+  $("g-exchange").value = (H.exchange || []).map((z) => `${z[0]}-${z[1]}:${z[2]}`).join(", ");
+  $("g-blockade").value = (H.blockade || []).map((z) => `${z[0]}-${z[1]}:${z[2]}`).join(", ");
+  $("g-cut").value = H.exchange_cut ?? 20;
+  const m = H.memory;
+  $("g-memory").value = m ? `${m.host}:${m.chi_ghz}:${m.absorb_per_au_ns}:${m.t1_us ?? ""}` : "";
+}
+function parseMemory() {
+  const v = $("g-memory").value.trim();
+  if (!v) return null;
+  const [host, chi, kappa, t1] = v.split(":").map((x) => x.trim());
+  return { host: +host, chi_ghz: parseFloat(chi), absorb_per_au_ns: parseFloat(kappa), t1_us: t1 ? parseFloat(t1) : null };
+}
+const parseTriples = (id) => $(id).value.split(",").map((s) => s.trim()).filter(Boolean).map((s) => { const [p, z] = s.split(":"); const [a, b] = p.split("-").map(Number); return [a, b, parseFloat(z)]; });
+function onParam(ev) {
+  const el = ev.target, q = H.qubits[+el.dataset.q], k = el.dataset.k;
+  if (k === "sigma") q.readout.sigma = parseFloat(el.value);
+  else if (k === "centers") q.readout.centers = el.value.split(",").map((s) => s.trim().split(/\s+/).map(Number));
+  else if (k === "t1_us" || k === "t2_us") q[k] = el.value === "" ? null : parseFloat(el.value);
+  else q[k] = parseFloat(el.value);
+  paramsChanged();
+}
+function readGlobals() {
+  H.n_levels = +$("g-levels").value; H.nominal_cz_ns = num("g-cznom");
+  H.cz_pairs = $("g-czpairs").value.split(",").map((s) => s.trim()).filter(Boolean).map((s) => s.split("-").map(Number));
+  H.zz = parseTriples("g-zz"); H.exchange = parseTriples("g-exchange"); H.blockade = parseTriples("g-blockade");
+  H.exchange_cut = num("g-cut"); H.memory = parseMemory();
+  paramsChanged();
+}
+["g-levels", "g-cznom", "g-czpairs", "g-zz", "g-exchange", "g-blockade", "g-memory", "g-cut"].forEach((id) => $(id).addEventListener("change", readGlobals));
+let pTimer = null;
+function paramsChanged() {   // cheap views follow the parameters live; heavy ones wait for "Run"
+  clearTimeout(pTimer);
+  pTimer = setTimeout(() => { renderParamsSummaries(); const t = currentTab(); if (t === "chip") runChip(); if (t === "transmon") runTransmon(); if (t === "readout") runReadout(); }, 250);
+}
+function renderParamsSummaries() {
+  document.querySelectorAll("details.q summary .note").forEach((el, i) => { el.textContent = `${fmt(H.qubits[i].f_max_ghz, 4)} GHz · π≈${fmt(ampFor(i), 2)}`; });
+}
+
+// ---------------------------------------------------------------- YAML export
+function toYaml() {
+  const L = [`n_levels: ${H.n_levels ?? 3}`, "qubits:"];
+  for (const q of H.qubits) {
+    L.push(`  - f_max_ghz: ${q.f_max_ghz}`, `    alpha_ghz: ${q.alpha_ghz}`, `    asym: ${q.asym}`, `    drive_ghz_per_au: ${q.drive_ghz_per_au}`,
+      `    t1_us: ${q.t1_us ?? "null"}`, `    t2_us: ${q.t2_us ?? "null"}`,
+      `    readout: { centers: [${q.readout.centers.map((c) => `[${c[0]}, ${c[1]}]`).join(", ")}], sigma: ${q.readout.sigma} }`);
+    for (const k of Object.keys(q)) if (!["f_max_ghz", "alpha_ghz", "asym", "drive_ghz_per_au", "t1_us", "t2_us", "readout"].includes(k)) L.push(`    ${k}: ${JSON.stringify(q[k])}`);
+  }
+  L.push(`cz_pairs: ${JSON.stringify(H.cz_pairs || [])}`, `nominal_cz_ns: ${H.nominal_cz_ns}`, `zz: ${JSON.stringify(H.zz || [])}`);
+  for (const k of Object.keys(H)) if (!["n_levels", "qubits", "cz_pairs", "nominal_cz_ns", "zz"].includes(k)) L.push(`${k}: ${JSON.stringify(H[k])}`);
+  return L.join("\n");
+}
+$("btn-export").onclick = () => { $("dlg-text").value = toYaml(); $("dlg").showModal(); };
+$("btn-reload").onclick = () => load();
+
+// ---------------------------------------------------------------- tabs
+const TABS = [...document.querySelectorAll("section.tab")];
+TABS.forEach((s) => {
+  const b = document.createElement("button"); b.textContent = s.dataset.title; b.dataset.tab = s.id.slice(4);
+  b.onclick = () => showTab(b.dataset.tab); $("tabs").appendChild(b);
+});
+const currentTab = () => (document.querySelector("section.tab.on") || {}).id?.slice(4);
+const FIRST_RUN = {};
+function showTab(t) {
+  TABS.forEach((s) => s.classList.toggle("on", s.id === `tab-${t}`));
+  document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
+  location.hash = t;
+  const run = { chip: runChip, transmon: runTransmon, pulse: runPulse, sweep: runSweep, flux: runFlux, readout: runReadout, circuit: runCircuit }[t];
+  if (t === "chip" || t === "transmon" || t === "readout" || !FIRST_RUN[t]) { FIRST_RUN[t] = true; run(); }
+  setTimeout(() => window.dispatchEvent(new Event("resize")), 30);
+}
+function selectQubit(q) {
+  SEL = q; document.querySelectorAll(".qsel").forEach((s) => { if (s.id !== "sw-c") s.value = q; });
+  document.querySelectorAll("details.q").forEach((d, i) => (d.open = i === q));
+  plDefaults(true); swDefaults(); fmDefaults();
+  if (currentTab() === "chip") runChip();
+}
+
+// ---------------------------------------------------------------- CHIP MAP
+async function runChip() {
+  const flux = $("chip-flux").value.split(",").map(Number);
+  while (flux.length < H.qubits.length) flux.push(0);
+  const r = await api("chip", { flux: flux.slice(0, H.qubits.length) });
+  drawChipSvg(r);
+  plot("chip-tuning", r.qubits.flatMap((q, i) => [
+    { x: q.curve_flux, y: q.curve_f01, name: `q${i} 0→1`, line: { color: QCOL[i % 5], width: 2 }, hovertemplate: `q${i} 0→1: %{y:.4f} GHz at φ=%{x:.2f}<extra></extra>` },
+    { x: q.curve_flux, y: q.curve_f12, name: `q${i} 1→2`, showlegend: false, line: { color: QCOL[i % 5], width: 1, dash: "dot" }, hovertemplate: `q${i} 1→2: %{y:.4f} GHz<extra></extra>` },
+  ]), { xaxis: { title: "flux φ (Φ0)" }, yaxis: { title: "frequency (GHz)" } });
+  // level diagram: E0, E1, E2 of each qubit at its flux
+  const tr = [];
+  r.qubits.forEach((q, i) => {
+    const E = [0, q.f01, q.f01 + q.f12];
+    E.forEach((e, l) => tr.push({ x: [i - 0.3, i + 0.3], y: [e, e], mode: "lines", line: { color: LEVEL[l], width: 3 }, name: `|${l}>`, legendgroup: `l${l}`, showlegend: i === 0, hovertemplate: `q${i} |${l}>: %{y:.4f} GHz<extra></extra>` }));
+  });
+  plot("chip-levels", tr, { xaxis: { tickvals: r.qubits.map((_, i) => i), ticktext: r.qubits.map((_, i) => `q${i}`) }, yaxis: { title: "energy E/h (GHz)" } });
+  let t = `<table class="t"><tr><th>qubit</th><th>f01 now</th><th>f12</th><th>f_min (φ=½)</th><th>π amp (40 ns)</th><th>T1 µs</th><th>T2 µs</th><th>report T1 / T2 µs</th><th>γ1 /µs</th><th>Γφ /µs</th></tr>`;
+  r.qubits.forEach((q, i) => { t += `<tr><td><span class="dot" style="background:${QCOL[i % 5]}"></span> q${i}</td><td>${fmt(q.f01)}</td><td>${fmt(q.f12)}</td><td>${fmt(q.f_min)}</td><td>${fmt(q.amp_pi_40ns, 3)}</td><td>${q.t1_us ?? "∞"}</td><td>${q.t2_us ?? "—"}</td><td>${fmt(q.report_t1_us, 1)} / ${fmt(q.report_t2_us, 1)}</td><td>${fmt(q.gamma1_per_us, 4)}</td><td>${fmt(q.gamma_phi_per_us, 4)}</td></tr>`; });
+  $("chip-table").innerHTML = t + "</table>" + `<p class="note">π amp > 1 would be impossible (amplitude limit). Γφ = 1/T2 − 1/(2T1). "report" = what a bought calibration report quotes before its ±5 % noise: measured at flux 0, so a TLS tail is included.</p>`;
+  let c = "";
+  for (const x of r.couplings) {
+    c += `<p><b>q${x.pair[0]}–q${x.pair[1]}</b>: J = ${fmt(x.j_mhz, 2)} MHz, cut = ${fmt(x.cut_mhz, 1)} MHz ·
+      dispersive ZZ = <b>${fmt(x.zz_khz, 1)} kHz</b> · shifts q${x.pair[0]} ${fmt(x.shift_a_khz, 1)} kHz, q${x.pair[1]} ${fmt(x.shift_b_khz, 1)} kHz
+      ${x.spectators.length ? `· blockade spectators: ${x.spectators.map((q) => `q${q}`).join(", ")}` : ""}</p>`;
+    c += `<table class="t"><tr><th>transition</th><th>gap now (MHz)</th><th>min gap over spectators (MHz)</th><th>treated as</th></tr>`;
+    for (const t2 of x.transitions) {
+      const cond = t2.near && t2.gap_mhz >= x.cut_mhz;
+      c += `<tr><td>${t2.name}</td><td>${fmt(t2.gap_mhz, 1)}</td><td>${fmt(t2.min_gap_mhz, 1)}</td><td>${t2.near ? (cond ? "<b>near (conditional collision!)</b>" : "<b>near (exact)</b>") : "far (dispersive)"}</td></tr>`;
+    }
+    c += "</table>";
+  }
+  $("chip-couplings").innerHTML = c || `<p class="note">No exchange couplings in this device.</p>`;
+}
+function drawChipSvg(r) {
+  const n = r.qubits.length, cx = 260, cy = 165, R = 120;
+  const pos = r.qubits.map((_, i) => [cx + R * Math.sin(2 * Math.PI * i / n), cy - R * Math.cos(2 * Math.PI * i / n)]);
+  let s = "";
+  const J = {}; for (const [a, b, j] of r.exchange) J[`${Math.min(a, b)}-${Math.max(a, b)}`] = j;
+  for (const [a, b] of r.cz_pairs) if (pos[a] && pos[b]) {
+    s += `<line x1="${pos[a][0]}" y1="${pos[a][1]}" x2="${pos[b][0]}" y2="${pos[b][1]}" stroke="${GREY}" stroke-width="3"/>`;
+    const j = J[`${Math.min(a, b)}-${Math.max(a, b)}`];
+    // label at 30% of the edge from its first qubit, so labels of crossing edges don't pile up in the middle
+    if (j) s += `<text x="${0.7 * pos[a][0] + 0.3 * pos[b][0] + 6}" y="${0.7 * pos[a][1] + 0.3 * pos[b][1] - 4}" style="fill:${GREY};font-size:11px">J ${(j * 1e3).toFixed(2)} MHz</text>`;
+  }
+  for (const [a, b, c] of r.blockade) if (pos[a] && pos[b]) {
+    s += `<line x1="${pos[a][0]}" y1="${pos[a][1]}" x2="${pos[b][0]}" y2="${pos[b][1]}" stroke="${C("--series-5")}" stroke-width="3" stroke-dasharray="10 6"/>`;
+    s += `<text x="${0.6 * pos[a][0] + 0.4 * pos[b][0]}" y="${0.6 * pos[a][1] + 0.4 * pos[b][1] + 16}" text-anchor="middle" style="fill:${C("--series-5")};font-size:11px;font-weight:700">χ ${(c * 1e3).toFixed(0)} MHz</text>`;
+  }
+  for (const [a, b, z] of r.zz) if (pos[a] && pos[b]) {
+    s += `<line x1="${pos[a][0]}" y1="${pos[a][1]}" x2="${pos[b][0]}" y2="${pos[b][1]}" stroke="${C("--series-4")}" stroke-width="2" stroke-dasharray="6 5"/>`;
+    s += `<text x="${(pos[a][0] + pos[b][0]) / 2 + 6}" y="${(pos[a][1] + pos[b][1]) / 2 - 6}">ZZ ${(z * 1e3).toFixed(2)} MHz</text>`;
+  }
+  r.qubits.forEach((q, i) => {
+    const [x, y] = pos[i];
+    s += `<g style="cursor:pointer" onclick="selectQubit(${i})"><circle cx="${x}" cy="${y}" r="26" fill="${C("--surface-2")}" stroke="${QCOL[i % 5]}" stroke-width="${i === SEL ? 5 : 2.5}"/>
+      <text x="${x}" y="${y + 4}" text-anchor="middle" font-weight="700">q${i}</text>
+      <text x="${x}" y="${y + 44}" text-anchor="middle" style="fill:${GREY}">${q.f01.toFixed(3)} GHz</text></g>`;
+  });
+  $("chip-svg").innerHTML = s;
+}
+
+// ---------------------------------------------------------------- THE QUBIT
+async function runTransmon() {
+  const q = +$("tm-q").value, flux = num("tm-flux");
+  const r = await api("transmon", { qubit: q, flux });
+  const scale = 0.35 * (r.levels[1].energy);   // height of a drawn wavefunction
+  const tr = [{ x: r.phi, y: r.potential, name: "−E_J cos φ (shifted)", line: { color: GREY, width: 2 }, hovertemplate: "φ=%{x:.2f}: %{y:.2f} GHz<extra></extra>" }];
+  r.levels.forEach((l, i) => {
+    const col = i < 3 ? LEVEL[i] : GREY;
+    tr.push({ x: r.phi, y: r.phi.map(() => l.energy), mode: "lines", line: { color: col, width: 1, dash: "dot" }, showlegend: false, hoverinfo: "skip" });
+    tr.push({ x: r.phi, y: l.density.map((d) => l.energy + scale * d), name: `|${i}>  E=${l.energy.toFixed(3)} GHz${i === 3 ? " (not simulated)" : ""}`, line: { color: col, width: 2 }, hovertemplate: `|${i}>: E=${l.energy.toFixed(4)} GHz<extra></extra>` });
+  });
+  plot("tm-pot", tr, { xaxis: { title: "superconducting phase φ (rad)" }, yaxis: { title: "energy (GHz)", range: [0, r.levels[3].energy * 1.35] } });
+  plot("tm-charge", r.levels.slice(0, 3).map((l, i) => ({ x: r.charges, y: l.charge_weights, type: "bar", name: `|${i}>`, marker: { color: LEVEL[i] } })),
+    { barmode: "group", bargap: 0.15, xaxis: { title: "Cooper pairs n", range: [-9, 9] }, yaxis: { title: "weight |⟨n|ψ⟩|²" } });
+  $("tm-kv").innerHTML = [
+    ["E_J (GHz)", fmt(r.ej_ghz, 3)], ["E_C (GHz)", fmt(r.ec_ghz, 4)], ["E_J / E_C", `${fmt(r.ratio, 1)} (transmon regime ≳ 50; charge noise ∝ e^−√(8E_J/E_C))`],
+    ["first-order guess", `E_C ≈ −α = ${fmt(r.first_order.ec_ghz, 4)}, E_J = ${fmt(r.first_order.ej_ghz, 3)}`],
+    ["f01, f12 (exact = parameters)", `${fmt(r.f01)} , ${fmt(r.f01 + r.alpha)} GHz`], ["f23 (ignored by simulator)", `${fmt(r.f23)} GHz`],
+  ].map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join("");
+}
+
+// ---------------------------------------------------------------- PULSE LAB
+function plDefaults(force) {
+  const q = +$("pl-q").value;
+  if (force || !$("pl-amp").value) { $("pl-T").value = 40; $("pl-amp").value = ampFor(q).toFixed(4); $("pl-f").value = H.qubits[q].f_max_ghz; $("pl-drag").value = 0; $("pl-ph").value = 0; }
+}
+async function runPulse() {
+  const q = +$("pl-q").value;
+  const pulse = { op: "pulse", qubit: q, amplitude: num("pl-amp"), frequency_ghz: num("pl-f"), duration_ns: num("pl-T"), phase_rad: num("pl-ph"), drag: num("pl-drag") };
+  const pre = [];
+  if (num("pl-flux")) pre.push({ op: "set_flux", qubit: q, flux: num("pl-flux") });
+  if ($("pl-pre").value === "1") pre.unshift({ op: "pulse", qubit: q, amplitude: ampFor(q), frequency_ghz: H.qubits[q].f_max_ghz, duration_ns: 40 });
+  const r = await api("pulse", { pre, pulse }), w = r.waveform, tj = r.trajectory;
+  plot("pl-env", [
+    { x: w.t, y: w.i, name: "I = A·g(τ)", line: { color: LEVEL[0], width: 2 } },
+    { x: w.t, y: w.q, name: "Q = A·β·ġ(τ)", line: { color: LEVEL[1], width: 2 } },
+  ], { xaxis: { title: "time in pulse τ (ns)" }, yaxis: { title: "amplitude (a.u.)" } });
+  plot("pl-lab", [{ x: w.t, y: w.lab, name: "Re[E(τ) e^{−i(ωt−φ)}]", line: { color: LEVEL[0], width: 1.5 }, showlegend: false },
+    { x: w.t, y: w.i.map((v, k) => Math.hypot(v, w.q[k])), name: "envelope", line: { color: GREY, dash: "dash", width: 1 } }],
+    { xaxis: { title: "time (ns)" }, yaxis: { title: "voltage (a.u.)" } });
+  const top = 1.05;
+  plot("pl-spec", [{ x: w.spec_f_mhz, y: w.spec, name: "pulse spectrum", line: { color: LEVEL[0], width: 2 }, fill: "tozeroy", fillcolor: "rgba(51,140,237,0.12)" },
+    { x: [w.f01_rel_mhz, w.f01_rel_mhz], y: [0, top], name: "0→1", mode: "lines", line: { color: LEVEL[1], width: 2 } },
+    { x: [w.f12_rel_mhz, w.f12_rel_mhz], y: [0, top], name: "1→2 (leakage)", mode: "lines", line: { color: LEVEL[2], width: 2, dash: "dash" } }],
+    { xaxis: { title: "frequency − drive frequency (MHz)" }, yaxis: { title: "|spectrum| (norm.)", range: [0, top] } });
+  plot("pl-pops", [0, 1, 2].slice(0, tj.pops[0].length).map((l) => ({ x: tj.t, y: tj.pops.map((p) => p[l]), name: `P|${l}>`, line: { color: LEVEL[l], width: 2 } })),
+    { xaxis: { title: "time in pulse (ns)" }, yaxis: { title: "population", range: [-0.02, 1.02] } });
+  drawBloch("pl-bloch", tj.bloch);
+  const last = tj.pops[tj.pops.length - 1];
+  $("pl-kv").innerHTML = [["qubit f01 at this flux", `${fmt(r.f01_ghz)} GHz`], ["detuning drive − qubit", `${fmt(-w.f01_rel_mhz, 3)} MHz`],
+    ["rotation angle (resonant, 2-level)", `${fmt(w.area_rad / Math.PI, 3)} π`], ["peak Rabi frequency", `${fmt(Math.max(...w.rabi_mhz), 2)} MHz`],
+    ["final P|0>, P|1>, P|2>", last.map((x) => fmt(x, 4)).join(" , ")], ["leakage P|2>", fmt(last[2] ?? 0, 5)]]
+    .map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join("");
+}
+function drawBloch(id, pts) {
+  const u = linspace(0, 2 * Math.PI, 40), v = linspace(0, Math.PI, 20);
+  const sx = v.map((b) => u.map((a) => Math.sin(b) * Math.cos(a))), sy = v.map((b) => u.map((a) => Math.sin(b) * Math.sin(a))), sz = v.map((b) => u.map(() => Math.cos(b)));
+  const ax = (x, y, z, t) => ({ type: "scatter3d", mode: "lines+text", x: [0, x], y: [0, y], z: [0, z], text: ["", t], line: { color: GREY, width: 2 }, showlegend: false, hoverinfo: "skip", textfont: { color: GREY } });
+  const data = [
+    { type: "surface", x: sx, y: sy, z: sz, opacity: 0.08, showscale: false, colorscale: [[0, "#888"], [1, "#888"]], hoverinfo: "skip" },
+    ax(1.2, 0, 0, "X"), ax(0, 1.2, 0, "Y"), ax(0, 0, 1.2, "|0>"), ax(0, 0, -1.2, "|1>"),
+    { type: "scatter3d", mode: "lines", x: pts.map((p) => p[0]), y: pts.map((p) => p[1]), z: pts.map((p) => p[2]), line: { color: LEVEL[1], width: 6 }, name: "trajectory", hovertemplate: "x=%{x:.3f} y=%{y:.3f} z=%{z:.3f}<extra></extra>" },
+    { type: "scatter3d", mode: "markers", x: [pts.at(-1)[0]], y: [pts.at(-1)[1]], z: [pts.at(-1)[2]], marker: { size: 6, color: LEVEL[1] }, name: "end" },
+  ];
+  const sc = { xaxis: { visible: false, range: [-1.25, 1.25] }, yaxis: { visible: false, range: [-1.25, 1.25] }, zaxis: { visible: false, range: [-1.25, 1.25] }, aspectmode: "cube", camera: { eye: { x: 1.3, y: 1.1, z: 0.7 } } };
+  Plotly.react(id, data, layout({ scene: sc, margin: { l: 0, r: 0, t: 0, b: 0 }, showlegend: false }), { displaylogo: false, responsive: true });
+}
+
+// ---------------------------------------------------------------- SWEEPS
+const SWEEP_HELP = {
+  rabi_amp: ["amplitude (a.u.)", 0, 1, "Resonant pulse, amplitude swept: P|1> oscillates. The first maximum is the π amplitude."],
+  rabi_duration: ["duration (ns)", 4, 200, "Fixed amplitude, duration swept. Short pulses deviate from the formula: leakage to |2>."],
+  spectroscopy: ["drive frequency (GHz)", -0.3, 0.05, "Weak long pulse swept in frequency: a peak at f01 (offsets are relative to f_max). Try amplitude ×3 to see 0→2."],
+  ramsey: ["idle between π/2 pulses (ns)", 0, 4000, "Two π/2 pulses detuned by δ: fringes at δ, decaying with T2."],
+  t1: ["idle after π (ns)", 0, 200000, "π pulse then wait: P|1> decays as e^(−t/T1)."],
+  echo: ["total idle (ns)", 0, 150000, "π/2 – τ/2 – π – τ/2 – π/2: refocuses static detuning, decays with T2."],
+  drag: ["DRAG β (ns)", -3, 3, "Short (10 ns) π pulse, β swept: P|2> (leakage) has a minimum near the best β."],
+  cz_phase: ["CZ duration (ns)", 0, 400, "Ramsey on the target, CZ in the middle, control in |0> or |1>. The two curves separate only on coupled pairs; θ = π·T/T_nom."],
+  blockade: ["drive frequency (GHz)", -0.02, 0.08, "THE BLOCKADE LAW. π-pulse on the target swept in frequency, control in |0> (one line at f) or in |1> (on a blockade pair the line jumps to f + χ: a pulse at f misses). Pick a blockade partner as control."],
+  swap: ["time at resonance (ns)", 0, 600, "Exchange J: excite the target, tune the higher qubit of the pair down to the other's frequency (+ detuning), wait, tune back. On a coupled pair the excitation swaps: full swap at π/(2J). Detuning shrinks and speeds up the oscillation."],
+  t1_vs_freq: ["tuned frequency (GHz)", -0.12, 0, "ANOMALY: TLS DEFECT. Tune the qubit to each frequency with flux, π-pulse, wait 1 µs, read P|1>. A smooth curve = the intrinsic T1; a sharp dip = a lossy defect at that frequency (q1 on the dev device, near 5.28 GHz)."],
+  memory: ["number of pulses k", 1, 12, "THE MEMORY LAW. k identical pulses (amplitude blank = π, try π/2) on the target, compared with the same chip without the hidden mode. On the host each pulse may excite the mode, which shifts the qubit by χ_g: later pulses drift off resonance. Pick the host qubit."],
+  memory_fade: ["wait after the pump (ns)", 0, 12000, "THE MEMORY LAW. Two strong pulses 500 MHz off the line pump the hidden mode (any frequency does; the qubit stays in |0>), wait, then a resonant Ramsey. On the host the Ramsey is off at short waits and recovers as the mode decays (T1_g)."],
+};
+function swDefaults() {
+  const k = $("sw-kind").value, h = SWEEP_HELP[k], q = +$("sw-q").value, f = H.qubits[q].f_max_ghz;
+  const rel = k === "spectroscopy" || k === "blockade" || k === "t1_vs_freq";
+  $("sw-a").value = rel ? (f + h[1]).toFixed(4) : h[1];
+  $("sw-b").value = rel ? (f + h[2]).toFixed(4) : h[2];
+  if (k === "swap") $("sw-det").value = 0;  // a sensible partner: a blockade partner for the blockade, a coupled one for CZ / swap
+  const pairs = k === "blockade" ? (H.blockade || []).map((x) => [x[0], x[1]]) : (H.cz_pairs || []);
+  const pr = pairs.find((x) => x.includes(q)); if (pr && ["blockade", "swap", "cz_phase"].includes(k)) $("sw-c").value = pr.find((v) => v !== q);
+  $("sw-T").value = k === "drag" ? 10 : k === "spectroscopy" ? 400 : 40;
+  $("sw-amp").value = k === "spectroscopy" ? (ampFor(q, Math.PI, 400)).toFixed(4) : k === "rabi_duration" ? (ampFor(q) / 2).toFixed(4) : "";
+  $("sw-n").value = k === "spectroscopy" || k === "t1_vs_freq" ? 151 : k === "t1" || k === "echo" ? 41 : k === "memory" ? 12 : k === "memory_fade" ? 31 : 61;
+  $("sw-help").textContent = h[3];
+}
+async function runSweep() {
+  const k = $("sw-kind").value, q = +$("sw-q").value, x = linspace(num("sw-a"), num("sw-b"), Math.max(2, +$("sw-n").value));
+  const s = { duration: num("sw-T"), amp: $("sw-amp").value ? num("sw-amp") : null, detuning_mhz: num("sw-det"), control: +$("sw-c").value };
+  const r = await api("sweep", { kind: k, qubit: q, values: x, s, isolate: $("sw-iso").value === "1" });
+  const tr = [];
+  if (k === "blockade") {
+    tr.push({ x, y: r.control_0, name: `control q${s.control} in |0>`, mode: "lines+markers", marker: { size: 7 }, line: { color: LEVEL[0], width: 2 } });
+    tr.push({ x, y: r.control_1, name: `control q${s.control} in |1>`, mode: "lines+markers", marker: { size: 7 }, line: { color: LEVEL[1], width: 2 } });
+    const f = H.qubits[q].f_max_ghz;
+    [[f, "f"], ...(r.chi_ghz ? [[f + r.chi_ghz, "f + χ"]] : [])].forEach(([v, lab]) => tr.push({ x: [v, v], y: [0, 1], mode: "lines", name: lab, line: { color: GREY, width: 1, dash: "dot" }, hoverinfo: "skip" }));
+  } else if (k === "swap") {
+    tr.push({ x, y: r.target_p1, name: `q${q} (excited first) P|1>`, mode: "lines+markers", marker: { size: 7 }, line: { color: QCOL[q % 5], width: 2 } });
+    tr.push({ x, y: r.control_p1, name: `q${s.control} P|1>`, mode: "lines+markers", marker: { size: 7 }, line: { color: QCOL[s.control % 5], width: 2 } });
+    tr.push({ x, y: r.swap_theory, name: "theory J²/Ω²·sin²(Ωt), Ω = √(J² + δ²/4)", mode: "lines", line: { color: GREY, width: 2, dash: "dash" } });
+  } else if (k === "t1_vs_freq") {
+    tr.push({ x, y: r.t1_p1, name: `q${q} P|1> after π + 1 µs`, mode: "lines+markers", marker: { size: 5 }, line: { color: LEVEL[1], width: 2 } });
+    tr.push({ x, y: r.t1_theory, name: "theory exp(−t·(γ1 + γ_TLS(f)))", mode: "lines", line: { color: GREY, width: 2, dash: "dash" } });
+  } else if (k === "memory" || k === "memory_fade") {
+    tr.push({ x, y: r.with_memory, name: `q${q} P|1>, the chip`, mode: "lines+markers", marker: { size: 8 }, line: { color: LEVEL[1], width: 2 } });
+    tr.push({ x, y: r.no_memory, name: "same chip without the hidden mode", mode: "lines+markers", marker: { size: 6 }, line: { color: GREY, width: 2, dash: "dash" } });
+    if (r.probe_only != null) tr.push({ x: [x[0], x[x.length - 1]], y: [r.probe_only, r.probe_only], name: "Ramsey alone, no pump (where it fades to)", mode: "lines", line: { color: LEVEL[0], width: 1, dash: "dot" } });
+  } else if (k === "cz_phase") {
+    tr.push({ x, y: r.control_0, name: "control in |0>", mode: "lines+markers", marker: { size: 8 }, line: { color: LEVEL[0], width: 2 } });
+    tr.push({ x, y: r.control_1, name: "control in |1>", mode: "lines+markers", marker: { size: 8 }, line: { color: LEVEL[1], width: 2 } });
+  } else {
+    ["p0", "p1", "p2"].forEach((key, l) => r[key].length && tr.push({ x, y: r[key], name: `P|${l}>`, mode: "lines+markers", marker: { size: 8, color: LEVEL[l] }, line: { color: LEVEL[l], width: 2 } }));
+    if (r.theory) tr.push({ x, y: r.theory.p1, name: `theory P|1>: ${r.theory.label}`, mode: "lines", line: { color: GREY, width: 2, dash: "dash" } });
+  }
+  $("sw-title").textContent = $("sw-kind").selectedOptions[0].text + ` on q${q}`;
+  plot("sw-plot", tr, { xaxis: { title: SWEEP_HELP[k][0] }, yaxis: { title: k === "cz_phase" || k === "blockade" ? "target P|1>" : "population", range: [-0.02, 1.02] } });
+  const kv = [["π amplitude used (this pulse length)", fmt(r.amp_pi, 4)], ["compute time", `${fmt(r.elapsed_s, 2)} s for ${x.length} points`]];
+  if (k === "blockade") kv.push(["χ of this pair (hidden)", r.chi_ghz ? `${fmt(r.chi_ghz * 1e3, 1)} MHz` : "none: not a blockade pair"]);
+  if (k === "t1_vs_freq") kv.push(["TLS defect on this qubit (hidden)", r.tls ? `${fmt(r.tls.f_ghz, 4)} GHz, FWHM ${r.tls.fwhm_mhz} MHz, T1 ${r.tls.t1_us_at_peak} µs at the peak` : "none"]);
+  if (k.startsWith("memory")) kv.push(["memory mode on this qubit (hidden)", r.memory ? `χ_g ${fmt(r.memory.chi_ghz * 1e3, 1)} MHz, κ ${r.memory.absorb_per_au_ns}/(a.u.·ns), T1_g ${r.memory.t1_us ?? "∞"} µs` : "none: not the host"]);
+  if (k === "swap") kv.push(["J of this pair (hidden)", r.j_ghz ? `${fmt(r.j_ghz * 1e3, 2)} MHz → full swap at ${fmt(250 / r.j_ghz / 1e3, 0)} ns` : "none: not an exchange pair"], ["tuned qubit, flux", `q${r.mover}, φ = ${fmt(r.flux, 4)}`]);
+  $("sw-kv").innerHTML = kv
+    .map(([a, b]) => `<span>${a}</span><span>${b}</span>`).join("");
+}
+
+// ---------------------------------------------------------------- FLUX MAP
+function fmDefaults() {
+  const q = +$("fm-q").value, p = H.qubits[q];
+  const fmin = (p.f_max_ghz - p.alpha_ghz) * Math.sqrt(p.asym) + p.alpha_ghz;
+  $("fm-fa").value = (fmin - 0.15).toFixed(2); $("fm-fb").value = (p.f_max_ghz + 0.1).toFixed(2);
+  $("fm-amp").value = Math.min(1, ampFor(q, Math.PI, 16)).toFixed(4);
+}
+async function runFlux() {
+  const q = +$("fm-q").value, freqs = linspace(num("fm-fa"), num("fm-fb"), +$("fm-nf").value), fluxes = linspace(-0.5, 0.5, +$("fm-nx").value);
+  const r = await api("fluxmap", { qubit: q, fluxes, freqs, amp: num("fm-amp"), duration: num("fm-T") });
+  plot("fm-plot", [
+    { type: "heatmap", x: r.flux, y: r.freq, z: r.freq.map((_, j) => r.flux.map((_, i) => r.z[i][j])), colorscale: [[0, "#191919"], [0.5, "#1d4f86"], [1, "#9ccaff"]], zmin: 0, zmax: 1, colorbar: { title: "P(excited)" }, hovertemplate: "φ=%{x:.3f}, f=%{y:.4f} GHz: P=%{z:.3f}<extra></extra>" },
+    { x: r.curve_flux, y: r.curve_f01, name: "analytic f01(φ)", line: { color: C("--series-2"), width: 2 } },
+    { x: r.curve_flux, y: r.curve_f02_half, name: "two-photon 0→2: f01 + α/2", line: { color: C("--series-3"), width: 2, dash: "dash" } },
+  ], { xaxis: { title: "flux φ (Φ0)" }, yaxis: { title: "drive frequency (GHz)", range: [num("fm-fa"), num("fm-fb")] } });
+}
+
+// ---------------------------------------------------------------- READOUT
+async function runReadout() {
+  const q = +$("ro-q").value;
+  const [r, s] = await Promise.all([api("readout", { qubit: q, shots: +$("ro-n").value, seed: 1 }),
+    api("resonator", { qubit: q, chi_mhz: num("ro-chi"), kappa_mhz: num("ro-kappa") })]);
+  const tr = r.clouds.map((c, l) => ({ x: c.i, y: c.q, mode: "markers", type: "scattergl", name: `prepared |${l}>`, marker: { size: 4, color: LEVEL[l], opacity: 0.55 } }));
+  tr.push({ x: r.centers.map((c) => c[0]), y: r.centers.map((c) => c[1]), mode: "markers+text", text: ["0", "1", "2"], textposition: "top right", name: "centres", marker: { size: 12, color: "#fff", symbol: "x", line: { width: 2, color: C("--surface-1") } } });
+  plot("ro-iq", tr, { xaxis: { title: "I", scaleanchor: "y" }, yaxis: { title: "Q" } });
+  let t = `<table class="t"><tr><th>prepared \\ assigned</th><th>0</th><th>1</th><th>2</th></tr>`;
+  r.assignment.forEach((row, l) => (t += `<tr><td>|${l}></td>${row.map((v, j) => `<td style="${j === l ? "font-weight:700" : ""}">${(100 * v).toFixed(1)}%</td>`).join("")}</tr>`));
+  t += `</table><div class="kv" style="margin-top:8px">${Object.entries(r.snr).map(([k, v]) => `<span>SNR ${k}</span><span>${fmt(v, 2)}</span>`).join("")}<span>σ</span><span>${r.sigma}</span></div>`;
+  $("ro-assign").innerHTML = t;
+  plot("ro-s21", s.curves.map((c, l) => ({ x: s.f_mhz, y: c.amp, name: `qubit in |${l}>`, line: { color: LEVEL[l], width: 2 } }))
+    .concat([{ x: [s.probe_mhz, s.probe_mhz], y: [0, 1.05], mode: "lines", name: "probe tone", line: { color: GREY, dash: "dash" } }]),
+    { xaxis: { title: `f − f_r (MHz), f_r = ${s.f_r_ghz} GHz` }, yaxis: { title: "|S21|", range: [0, 1.05] } });
+  plot("ro-phase", s.curves.map((c, l) => ({ x: s.f_mhz, y: c.phase, name: `|${l}>`, line: { color: LEVEL[l], width: 2 } })),
+    { xaxis: { title: "f − f_r (MHz)" }, yaxis: { title: "phase (rad)" } });
+  plot("ro-s21iq", s.iq.map((p, l) => ({ x: [0, p[0]], y: [0, p[1]], mode: "lines+markers", name: `|${l}>`, marker: { size: [0, 10], color: LEVEL[l] }, line: { color: LEVEL[l], width: 2 } })),
+    { xaxis: { title: "I", range: [-0.1, 1.1], scaleanchor: "y" }, yaxis: { title: "Q", range: [-0.6, 0.6] } });
+  plot("ro-ring", r.ringup.paths.map((p, l) => ({ x: p.i, y: p.q, name: `|${l}>`, mode: "lines", line: { color: LEVEL[l], width: 2 }, customdata: r.ringup.t, hovertemplate: "t=%{customdata:.0f} ns<extra></extra>" })),
+    { xaxis: { title: "I", scaleanchor: "y" }, yaxis: { title: "Q" } });
+  plot("ro-int", [{ x: r.integration.t, y: r.integration.error01, name: "0↔1 error", line: { color: LEVEL[1], width: 2 } }],
+    { xaxis: { title: "integration time (ns)" }, yaxis: { title: "misassignment probability", type: "log", dtick: 1, exponentformat: "power" } });
+}
+
+// ---------------------------------------------------------------- CIRCUIT
+function P(q, angle, phase = 0) { return { op: "pulse", qubit: q, amplitude: +ampFor(q, Math.abs(angle)).toFixed(5), frequency_ghz: H.qubits[q].f_max_ghz, duration_ns: 40, phase_rad: angle < 0 ? phase + Math.PI : phase }; }
+async function preset(kind) {
+  let ops = [];
+  if (kind === "ghz") {   // exactly the circuit the scorer uses for F_base (simulator.textbook_circuit), any layout
+    const r = await api("textbook", {});
+    ops = r.operations;
+    $("ci-ops").value = "[\n  " + ops.map((o) => JSON.stringify(o)).join(",\n  ") + "\n]";
+    $("ci-info").textContent = `Textbook GHZ loaded. f_base in the device file: ${r.f_base_yaml ?? "none"}: press Run, the GHZ fidelity should match.`;
+    return;
+  }
+  $("ci-info").textContent = "";
+  if (kind === "pi") ops = [P(SEL, Math.PI)];
+  if (kind === "idle") ops = [P(SEL, Math.PI), { op: "idle", duration_ns: 30000 }];
+  if (kind === "bell") {
+    const order = H.cz_pairs[0] || [0, 1];
+    ops.push(P(order[0], Math.PI / 2, Math.PI / 2));                 // Ry(π/2): |0> → |+>
+    for (let i = 1; i < order.length; i++) {                           // CNOT = Ry(−π/2)·CZ·Ry(π/2) on the target
+      const c = order[i - 1], t = order[i];
+      ops.push(P(t, -Math.PI / 2, Math.PI / 2), { op: "cz", qubits: [c, t] }, P(t, Math.PI / 2, Math.PI / 2));
+    }
+  }
+  $("ci-ops").value = "[\n  " + ops.map((o) => JSON.stringify(o)).join(",\n  ") + "\n]";
+}
+async function runCircuit() {
+  let ops;
+  try { ops = JSON.parse($("ci-ops").value || "[]"); } catch (e) { $("toast").textContent = "operations: invalid JSON\n" + e.message; $("toast").style.display = "block"; return; }
+  const measure = $("ci-meas").value.split(",").map((s) => s.trim()).filter(Boolean).map(Number);
+  const r = await api("simulate", { operations: ops, measure, shots: +$("ci-shots").value, seed: +$("ci-seed").value });
+  const nl = r.qubits[0].pops.length;
+  plot("ci-pops", [...Array(nl).keys()].map((l) => ({ x: r.qubits.map((_, i) => `q${i}`), y: r.qubits.map((q) => q.pops[l]), type: "bar", name: `P|${l}>`, marker: { color: LEVEL[l] } })),
+    { barmode: "stack", bargap: 0.35, yaxis: { title: "population", range: [0, 1] } });
+  plot("ci-joint", [{ x: r.joint.map((j) => `|${j.state}>`), y: r.joint.map((j) => j.p), type: "bar", marker: { color: LEVEL[0] }, hovertemplate: "%{x}: %{y:.4f}<extra></extra>" }],
+    { bargap: 0.3, yaxis: { title: "probability" }, xaxis: { tickangle: -40 } });
+  const tl = r.timeline.filter((o) => o.op !== "set_flux");
+  plot("ci-time", tl.flatMap((o) => (o.qubits.length ? o.qubits : [...r.qubits.keys()]).map((q) => ({
+    x: [o.t1 - o.t0], base: [o.t0], y: [`q${q}`], type: "bar", orientation: "h", showlegend: false,
+    marker: { color: o.op === "pulse" ? LEVEL[0] : o.op === "cz" ? LEVEL[1] : "#3a3d42" }, hovertemplate: `#${o.k} ${o.op}: ${o.t0.toFixed(0)}–${o.t1.toFixed(0)} ns<extra></extra>`,
+  }))), { barmode: "overlay", xaxis: { title: "time (ns)" }, yaxis: { autorange: "reversed" } });
+  $("ci-kv").innerHTML = [["GHZ fidelity (best phase)", `<span class="big">${fmt(r.ghz_fidelity, 4)}</span>`], ["purity Tr ρ²", fmt(r.purity, 4)],
+    ["total leakage Σ P|2>", fmt(r.leakage, 5)], ["trace", fmt(r.trace, 6)], ["circuit duration", `${fmt(r.duration_ns, 0)} ns`], ["simulation time", `${fmt(r.elapsed_s, 3)} s`]]
+    .map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join("");
+  $("ci-bloch").innerHTML = `<table class="t"><tr><th>qubit</th><th>Bloch x</th><th>y</th><th>z</th><th>purity</th></tr>${r.qubits.map((q, i) => `<tr><td>q${i}</td>${q.bloch.map((v) => `<td>${fmt(v, 3)}</td>`).join("")}<td>${fmt(q.purity, 3)}</td></tr>`).join("")}</table>`;
+  if (r.iq) {
+    const n = r.iq.length, cols = Math.min(n, 5), tr = [], lay = { grid: { rows: 1, columns: cols, pattern: "independent" }, showlegend: false, margin: { l: 40, r: 10, t: 30, b: 40 }, annotations: [] };
+    r.iq.forEach((d, k) => {
+      const ax = k === 0 ? "" : k + 1;
+      tr.push({ x: d.i, y: d.q, type: "scattergl", mode: "markers", xaxis: `x${ax}`, yaxis: `y${ax}`, marker: { size: 3, color: QCOL[d.qubit % 5], opacity: 0.5 }, hovertemplate: `q${d.qubit}: I=%{x:.2f} Q=%{y:.2f}<extra></extra>` });
+      tr.push({ x: d.centers.map((c) => c[0]), y: d.centers.map((c) => c[1]), mode: "markers+text", text: ["0", "1", "2"], textposition: "top right", xaxis: `x${ax}`, yaxis: `y${ax}`, marker: { symbol: "x", size: 10, color: "#fff" }, hoverinfo: "skip" });
+      lay[`xaxis${ax}`] = { ...AX, title: "I" }; lay[`yaxis${ax}`] = { ...AX };
+      lay.annotations.push({ text: `q${d.qubit}: ${d.counts.join(" / ")}`, xref: `x${ax} domain`, yref: `y${ax} domain`, x: 0.5, y: 1.08, showarrow: false, font: { color: GREY, size: 11 } });
+    });
+    plot("ci-iq", tr, lay);
+  }
+}
+
+// ---------------------------------------------------------------- start
+async function load() {
+  const d = await (await fetch("/api/device")).json();
+  H = d.hidden; $("devpath").textContent = d.path;
+  document.querySelectorAll(".qsel").forEach((s) => { s.innerHTML = H.qubits.map((_, i) => `<option value="${i}">q${i}</option>`).join(""); s.value = SEL; });
+  $("sw-c").value = (H.cz_pairs[0] || [0, 1]).find((v) => v !== SEL) ?? 1;
+  renderParams(); plDefaults(true); swDefaults(); fmDefaults(); preset("ghz");
+  for (const k in FIRST_RUN) delete FIRST_RUN[k];
+  // optional deep link to an experiment: ?sweep=blockade&q=2[&run=1] (opens the Experiments tab with that sweep)
+  const qs = new URLSearchParams(location.search);
+  if (qs.get("sweep")) {
+    if (qs.get("q")) { SEL = +qs.get("q"); document.querySelectorAll(".qsel").forEach((s) => { if (s.id !== "sw-c") s.value = SEL; }); }
+    $("sw-kind").value = qs.get("sweep"); swDefaults(); showTab("sweep");
+    if (qs.get("run")) runSweep();  // &run=1: also run it
+    return;
+  }
+  showTab(location.hash.slice(1) || "chip");
+}
+load();
+</script>
+</body>
+</html>

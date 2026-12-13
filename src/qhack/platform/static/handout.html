@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Handout // The Alien Quantum Chip</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="alternate" type="text/markdown" href="/client/participant_handout.md" title="This handout as Markdown">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Share+Tech+Mono&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/alien.css">
+<link rel="stylesheet" href="/static/handout.css">
+</head>
+<body class="manual">
+<header class="hbar">
+  <a href="/" class="hbar__home">&#x27C1; THE ALIEN QUANTUM CHIP</a>
+  <span class="hbar__sub">// FIELD MANUAL</span>
+  <nav class="hbar__actions" aria-label="Handout actions">
+    <a class="hbtn" href="/client/participant_handout.md" download>MARKDOWN FOR YOUR AI</a>
+    <button class="hbtn" type="button" id="copy-md">COPY AS MARKDOWN</button>
+    <button class="hbtn" type="button" id="print">PRINT / PDF</button>
+    <a class="hbtn" href="/docs">CONSOLE</a>
+  </nav>
+</header>
+
+<div class="hlayout">
+  <nav class="toc" aria-label="Contents">
+    <p class="toc__title">CONTENTS</p>
+    {{TOC}}
+  </nav>
+  <article class="doc">
+{{CONTENT}}
+  </article>
+</div>
+
+<script>
+(() => {
+  // Copy buttons on the code blocks
+  const flash = (btn, text) => { const old = btn.textContent; btn.textContent = text; setTimeout(() => { btn.textContent = old; }, 1400); };
+  const copy = async (text, btn) => {
+    try { await navigator.clipboard.writeText(text); flash(btn, "COPIED"); }
+    catch { flash(btn, "SELECT AND COPY"); }
+  };
+  document.querySelectorAll(".doc pre").forEach((pre) => {
+    const btn = document.createElement("button");
+    btn.type = "button"; btn.className = "copy"; btn.textContent = "COPY";
+    btn.addEventListener("click", () => copy(pre.querySelector("code").textContent, btn));
+    pre.appendChild(btn);
+  });
+
+  // The whole handout, as Markdown, for an AI chat
+  const md = document.getElementById("copy-md");
+  md.addEventListener("click", async () => {
+    try { copy(await (await fetch("/client/participant_handout.md")).text(), md); }
+    catch { flash(md, "NO SIGNAL"); }
+  });
+  document.getElementById("print").addEventListener("click", () => window.print());
+
+  // Highlight the section being read
+  const links = new Map([...document.querySelectorAll(".toc a")].map((a) => [a.getAttribute("href").slice(1), a]));
+  const seen = new Set();
+  const spy = new IntersectionObserver((entries) => {
+    for (const e of entries) { if (e.isIntersecting) seen.add(e.target.id); else seen.delete(e.target.id); }
+    const heads = [...document.querySelectorAll(".doc h2[id], .doc h3[id]")];
+    const current = heads.find((h) => seen.has(h.id))
+      || heads.filter((h) => h.getBoundingClientRect().top < 0).pop();
+    links.forEach((a) => a.classList.remove("on"));
+    if (current && links.has(current.id)) links.get(current.id).classList.add("on");
+  }, { rootMargin: "0px 0px -70% 0px" });
+  document.querySelectorAll(".doc h2[id], .doc h3[id]").forEach((h) => spy.observe(h));
+})();
+</script>
+</body>
+</html>

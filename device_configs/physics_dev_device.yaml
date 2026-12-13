@@ -1,0 +1,156 @@
+# =====================================================================================================
+# Development device for the PHYSICS backend (SIMULATOR=physics): the base chip + exchange J + the BLOCKADE law.
+# Not the challenge device (that will be device_configs/challenge_device.yaml).
+#
+# How to use it:  $env:SIMULATOR="physics"; $env:DEVICE_CONFIG="device_configs/physics_dev_device.yaml"
+#                 then start the server as usual. Every value below is explained in place; the physics
+#                 behind it is in docs/physics_notes.pdf ("Notes §N").
+#
+# Experiment log: when you change a value to try something, write a line under "CHANGES" at the bottom:
+#                 what you changed, why, and what you saw. That keeps our tuning decisions traceable.
+#
+# PUBLIC vs HIDDEN: everything under `public:` is served to participants (GET /device) and is scanned by
+# a test for words that would hint at the laws: keep it neutral. `hidden:` is never sent to anyone.
+# =====================================================================================================
+
+seed: 24680 # base of every random draw (readout noise, calibration noise); per-query streams derive from it
+
+public:
+  name: "Artifact X-5 (dev)"
+  story: >
+    A chip of alien origin has been recovered. It holds 5 qubits that respond to microwave
+    pulses, much like a superconducting processor. Nobody knows how its qubits are connected,
+    and the labels we gave them say nothing about where they sit. It obeys laws no textbook
+    describes. Figure out how it works, then make it do what we ask.
+  n_qubits: 5
+  # What teams are told about the frequencies at flux 0: deliberately only ~10–40 MHz close to the hidden
+  # f_max values below, so the first job is spectroscopy.
+  approx_frequencies_ghz: [5.10, 5.35, 4.95, 5.60, 5.22]
+  nominal_cz_duration_ns: 200 # must equal hidden.nominal_cz_ns
+  calibration_parameters: ["q0.t1_us", "q1.t1_us", "q2.t1_us", "q3.t1_us", "q4.t1_us"] # buyable readings
+  tasks:
+    - id: "ghz5"
+      description: "Prepare the 5-qubit GHZ state (|00000> + |11111>)/sqrt(2) with the highest fidelity."
+      points: 250 # P_t in the score
+  notes: "Development device."
+
+hidden:
+  n_levels: 3 # levels per transmon: |0>, |1>, |2> (2 would remove leakage entirely)
+
+  # One block per qubit; the position in the list is the qubit's label (0…4).
+  # f_max_ghz         0→1 frequency at flux 0 = the maximum; flux only lowers it.        Notes §2–3
+  # alpha_ghz         anharmonicity f_12 − f_01 (≈ −E_C). Smaller |α| = more leakage      Notes §2
+  #                   with short pulses (|2> gets excited). Typical −0.20 … −0.34.
+  # asym              SQUID asymmetry d: sets the lowest reachable frequency,           Notes §3
+  #                   f_min = (f_max − α)·√d + α at flux ±0.5. Bigger d = smaller tuning range.
+  # drive_ghz_per_au  Rabi frequency (GHz) at the peak of an amplitude-1 pulse. Sets the π-pulse   Notes §5
+  #                   amplitude: for a 40 ns pulse, amp_π ≈ 0.0234 / drive_ghz_per_au (keep it < 1!).
+  # t1_us, t2_us      relaxation and coherence times in µs (T2 <= 2·T1). null = none.   Notes §8
+  # readout.centers   mean (I, Q) point of levels 0, 1, 2. Closer centres = harder to classify.  Notes §10
+  # readout.sigma     Gaussian noise width of each cloud. sigma ~ distance/2 = clouds overlap a lot.
+  qubits:
+    - f_max_ghz: 5.1183
+      alpha_ghz: -0.214
+      asym: 0.42
+      drive_ghz_per_au: 0.061 # π-pulse (40 ns) ≈ 0.38
+      t1_us: 62.0
+      t2_us: 48.0
+      readout: { centers: [[0.92, 0.31], [-0.58, 0.77], [-0.95, -0.42]], sigma: 0.33 }
+    - f_max_ghz: 5.3312
+      alpha_ghz: -0.207
+      asym: 0.37
+      drive_ghz_per_au: 0.048 # π-pulse (40 ns) ≈ 0.49
+      t1_us: 45.0
+      t2_us: 39.0
+      readout: { centers: [[1.05, -0.12], [-0.21, 0.98], [-0.88, 0.35]], sigma: 0.36 }
+      # ANOMALY: TLS DEFECT (spec §5.4). A lossy defect at 5.280 GHz: tuned there, q1's T1 drops to 0.5 µs
+      # (Lorentzian, FWHM 2 MHz; at flux 0, 51 MHz away, it adds a ~1.3 ms T1: 45 → 43.5 µs). Between q1 and q4
+      # (5.236 GHz): tuning q1 down onto q4 for a swap crosses it. Signature: T1 vs flux has a sharp dip. Notes §15.1
+      tls: { f_ghz: 5.280, fwhm_mhz: 2.0, t1_us_at_peak: 0.5 }
+    - f_max_ghz: 4.9671
+      alpha_ghz: -0.221
+      asym: 0.45
+      # ANOMALY: LEAKAGE (spec §5.4): a strong drive line. π-pulses can be ~5× shorter than on the others, and
+      # short ones excite |2> (no DRAG: P2 ≈ 0.01 at 8 ns, 0.09 at 6 ns, 0.16 at 5.2 ns = amp 1): a third IQ cloud. Notes §15.3
+      drive_ghz_per_au: 0.18 # π-pulse (40 ns) ≈ 0.13; 8 ns ≈ 0.65
+      t1_us: 71.0
+      t2_us: 55.0
+      readout: { centers: [[0.81, 0.52], [-0.73, 0.49], [-0.36, -0.91]], sigma: 0.31 }
+    - f_max_ghz: 5.5874
+      alpha_ghz: -0.198
+      asym: 0.33
+      drive_ghz_per_au: 0.067 # π-pulse (40 ns) ≈ 0.35
+      t1_us: 38.0
+      t2_us: 30.0
+      # |2> centre moved 2026-12-08 (was [0.12, -1.02]): |1>/|2> were only 1.56 σ apart, leakage invisible.
+      # For challenge_device.yaml: keep every centre pair >= ~2.5 σ apart, UNLESS we pick a weak |1>/|2>
+      # separation on one qubit on purpose as a realistic anomaly (candidate for M5, see PLAN.md §5).
+      # ANOMALY: READOUT DECAY (spec §5.4): |1> lives only 4 µs while being read (window 800 ns): ~18% of |1>
+      # shots decay inside the window and land on a streak towards |0>. P(0|1) ≫ P(1|0). Notes §15.2
+      readout:
+        { centers: [[0.97, 0.05], [-0.44, -0.83], [-0.95, 0.45]], sigma: 0.38, decay_us: 4.0, window_ns: 800.0 }
+    - f_max_ghz: 5.2359
+      alpha_ghz: -0.211
+      asym: 0.40
+      drive_ghz_per_au: 0.052 # π-pulse (40 ns) ≈ 0.45
+      t1_us: 55.0
+      t2_us: 44.0
+      readout: { centers: [[0.88, -0.37], [-0.66, -0.59], [-1.01, 0.22]], sigma: 0.34 }
+
+  # THE SECRET LAYOUT: pairs where `cz` really entangles (any order). Here a chain 0–2–4–1–3, so the labels
+  # look scrambled. A CZ on any other pair is just an idle of the same duration.                Notes §7
+  cz_pairs: [[0, 2], [2, 4], [4, 1], [1, 3]]
+  nominal_cz_ns: 200.0 # CZ duration giving exactly θ = π; other durations give θ = π·T/200     Notes §7
+
+  # Static always-on ZZ, entries [i, j, zz_ghz]: the energy of |1>_i|1>_j shifts by zz_ghz.     Notes §7
+  # Realistic residual values are ~0.0001–0.0005 (0.1–0.5 MHz). Empty = none. (The exchange J below already
+  # gives a small ZZ on the CZ pairs; the blockade below is the same mechanism, ~100× bigger.)
+  zz: []
+
+  # Exchange coupling J on the CZ pairs, entries [i, j, j_ghz] (realistic physics, spec §5.4b). Must be a
+  # subset of cz_pairs. 0.00177 GHz ↔ T_nom = π/(√2 J) = 200 ns. Effects: swaps and avoided crossings (gap 2J)
+  # when two coupled qubits are tuned together with flux, and a small static ZZ (10–100 kHz) otherwise.
+  exchange: [[0, 2, 0.00177], [2, 4, 0.00177], [4, 1, 0.00177], [1, 3, 0.00177]]  #           Notes §7.1
+  # Exchange transitions closer than exchange_cut·J (here 35 MHz) are simulated exactly ("near"), the others
+  # through their dispersive shifts ("far"). Bigger = more exact and slower.
+  exchange_cut: 20.0
+
+  # HIDDEN LAW: the BLOCKADE (spec §5.1), entries [i, j, chi_ghz]: a giant ZZ χ·n_i·n_j on pairs that are NOT
+  # CZ pairs. With j in |1>, i's frequency jumps by χ, so a pulse at the normal frequency misses; one at
+  # f_i + χ excites i only if j is in |1>. Clean only if χ ≫ the pulse bandwidth ~1/T: a 40 ns π-pulse
+  # still excites 0.5% at f_i, a 10 ns one 42% (a "leaky" blockade for fast pulses).            Notes §14
+  # Choose pairs/χ with NO "conditional collision": an exchange transition of a CZ pair (e.g. |11>↔|20>)
+  # brought within exchange_cut·J of resonance when a blockade partner is excited (χ ≈ −(Δ+α) is the
+  # dangerous zone). Such a collision is real physics (leakage at idle!) and makes the simulator ~10× slower.
+  # tests/physics/test_m3.py checks this file has none at flux 0. Here the margin is 45 MHz.
+  blockade: [[2, 3, 0.05], [3, 4, 0.05]]
+
+  # HIDDEN LAW: MEMORY (spec §5.2), a hidden two-level mode g on ONE host qubit.                  Notes §14.2
+  # Every pulse on the host (any frequency!) excites g with probability ε = 1 − exp(−absorb·|amp|·T_ns);
+  # while g is excited the host's frequency is higher by chi_ghz; g decays with t1_us. Resets every shot.
+  # Here: a 40 ns π-pulse on q4 (amp 0.45) gives ε ≈ 0.25, so after 1/2/3/4 such pulses g is excited with
+  # probability 25/44/58/68 %. 6 MHz first looks like miscalibration (later pulses lose a few %); a Ramsey
+  # after some pulses shows it plainly, and waiting a few µs makes it go away.
+  memory: { host: 4, chi_ghz: 0.006, absorb_per_au_ns: 0.016, t1_us: 3.0 }
+
+  # Per task: f_base = fidelity of the textbook circuit that ignores the hidden laws (spec §7.1), i.e.
+  # qhack.physics.simulator.textbook_fidelity(task, params): recompute it whenever anything above changes
+  # (tests/physics/test_m6.py fails if it is stale). The scorer floors it at the empty circuit (0.5 for GHZ).
+  # Dev chip: textbook GHZ 0.889 without the laws, 0.816 with memory only, 0.217 with the blockade only, 0.209 with
+  # both: below the empty circuit, so the effective F_base is 0.5.
+  tasks:
+    ghz5: { f_base: 0.2086 }
+
+# CHANGES (newest first): date, who, what, why, what we saw
+# - 2026-12-08 Davide: M6. tasks.ghz5.f_base 0.0 → 0.2086 (textbook circuit computed by simulator.textbook_fidelity).
+# - 2026-12-08 Davide: M5 anomalies. q1 TLS defect at 5.280 GHz (T1 0.5 µs at the peak, FWHM 2 MHz); q2 drive
+#   0.055 → 0.18 (leakage for short pulses); q3 readout decay (4 µs during an 800 ns window). q0 stays clean
+#   (red herring: no law, no anomaly).
+# - 2026-12-08 Davide: M4. memory law on q4 (χ_g 6 MHz, ε ≈ 0.25 per π-pulse, T1_g 3 µs). Why q4: the
+#   textbook GHZ pulses it, it is mid-chain and already a blockade partner of q3 (layered discovery).
+# - 2026-12-08 Davide: M3. exchange J = 1.77 MHz on the 4 CZ pairs; blockade χ = 50 MHz on (2,3) and (3,4).
+#   Why not (0,4)+(2,3) at 60 MHz as first proposed: with q4 excited, (0,2)'s |11>↔|20> moved to 2 MHz from
+#   resonance (a conditional collision at flux 0: 30 s per GHZ). (2,3)+(3,4) at 50 MHz: 45 MHz margin.
+# - 2026-12-08 Davide: q3 readout |2> centre [0.12, -1.02] -> [-0.95, 0.45]. Why: |1>-|2> separation was 1.56 σ
+#   (~20% of |2> shots read as |1>), seen in the playground's circuit tab. Now 3.63 σ, like q0/q2.
+# - 2026-12-08 Davide: first version (base chip, no laws).

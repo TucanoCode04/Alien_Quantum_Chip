@@ -1,0 +1,26 @@
+__pycache__/
+*.pyc
+.venv/
+*.db
+*.db-shm
+*.db-wal
+.env
+.ipynb_checkpoints/
+rabi_sweep.png
+temp.txt
+Notes.md
+# LaTeX build files (the .tex and the .pdf are kept)
+*.aux
+*.log
+*.out
+*.toc
+*.synctex.gz
+*.fls
+*.fdb_latexmk
+
+# Davide's local screenshots
+z_screenshots/
+
+# Docker image exports and Office lock files
+*.tar
+~$*

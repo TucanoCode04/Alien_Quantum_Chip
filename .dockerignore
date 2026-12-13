@@ -1,0 +1,14 @@
+# The Docker build sees ONLY the files re-included below. Everything else stays out, above all the secrets:
+# the real device file, the spec, SYNC/PLAN, the notebooks, .env, .git.
+*
+!pyproject.toml
+!src/
+!client/qhack_client.py
+!client/rabi_sweep.py
+!client/rabi_sweep.ipynb
+!docs/participant_handout.md
+!device_configs/dev_device.yaml
+!device_configs/physics_dev_device.yaml
+!deploy/constraints.txt
+**/__pycache__
+**/*.pyc

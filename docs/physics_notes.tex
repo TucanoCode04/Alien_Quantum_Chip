@@ -1,0 +1,1736 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[colorlinks=true,linkcolor=MidnightBlue,urlcolor=MidnightBlue]{hyperref}
+
+\newcommand{\ket}[1]{|#1\rangle}
+\newcommand{\bra}[1]{\langle #1|}
+\newcommand{\braket}[2]{\langle #1|#2\rangle}
+\newcommand{\dd}{\mathrm{d}}
+\newcommand{\Tr}{\operatorname{Tr}}
+\newcommand{\code}[1]{\texttt{\small #1}}
+\newcommand{\where}[1]{\par\smallskip\noindent\colorbox{gray!12}{\parbox{\dimexpr\linewidth-2\fboxsep}{\small\textbf{In the code:} #1}}\par\smallskip}
+
+\title{The Alien Quantum Chip\\[2pt]\large Physics notes: the base chip, its Hamiltonians and how we simulate them}
+\author{Qubito hackathon team (physics: Davide)}
+\date{Base chip and exchange (M1--M3), blockade (M3), memory (M4), anomalies (M5)}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+These notes derive, step by step, every equation the simulator of the challenge chip uses, and point to the
+function that implements it. They cover the \emph{base} chip: five flux-tunable transmons, microwave pulses with
+DRAG, a CZ gate, static ZZ couplings, relaxation and dephasing, and IQ readout. The hidden laws (blockade,
+memory, anomalies) are added on top in later sections. The compact list of conventions shared with the QuTiP
+tests is \code{docs/physics\_model.md}; the code lives in \code{src/qhack/physics/}.
+\textbf{This document is secret} (it will contain the laws): never give it to participants.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+%=====================================================================================================
+\section{Conventions}\label{sec:conv}
+
+\begin{itemize}
+\item $\hbar = 1$. Time in ns, frequencies $f$ in GHz, angular frequencies $\omega = 2\pi f$ in rad/ns.
+      An energy ``in GHz'' means $E/h$: this is how the whole field quotes transmon energies.
+\item $N$ qubits (5 on the chip), each truncated to its three lowest energy levels $\ket{0},\ket{1},\ket{2}$.
+\item Ladder operator $b\ket{n} = \sqrt{n}\,\ket{n-1}$, number operator $n = b^\dagger b$. For three levels
+\[
+b = \begin{pmatrix} 0 & 1 & 0\\ 0 & 0 & \sqrt2\\ 0&0&0\end{pmatrix},\qquad n = \operatorname{diag}(0,1,2).
+\]
+\item Tensor order: qubit 0 is the leftmost factor. The basis state $\ket{x} = \ket{x_0 x_1\dots x_{N-1}}$ has
+      index $\sum_q x_q\, 3^{N-1-q}$. We write $\rho_{xy} = \bra{x}\rho\ket{y}$.
+\item Initial state of every shot: $\rho = \ket{0\dots0}\bra{0\dots0}$, every flux $0$, clock $t=0$.
+\end{itemize}
+\where{\code{engine.py}: \code{\_ladder}, \code{ChipState.\_\_init\_\_} (\code{occ[q, idx]} $= x_q$ of basis state \code{idx}).}
+
+%=====================================================================================================
+\section{The transmon: from circuit to a three-level model}\label{sec:transmon}
+
+A transmon is a Josephson junction (energy $E_J$) shunted by a large capacitor (charging energy
+$E_C = e^2/2C_\Sigma$, with $C_\Sigma$ the total capacitance). Its Hamiltonian is
+\begin{equation}
+H = 4E_C\,(\hat N - N_g)^2 - E_J\cos\hat\varphi ,
+\end{equation}
+with $\hat N$ the number of Cooper pairs across the junction and $\hat\varphi$ the superconducting phase,
+conjugate variables: $[\hat\varphi,\hat N] = i$. In the transmon regime $E_J/E_C \gtrsim 50$ the phase stays small,
+the dependence on $N_g$ (charge noise) is exponentially suppressed (we drop $N_g$), and we can expand
+$\cos\hat\varphi \approx 1 - \hat\varphi^2/2 + \hat\varphi^4/24$:
+\begin{equation}
+H \approx \underbrace{4E_C\hat N^2 + \tfrac{E_J}{2}\hat\varphi^2}_{\text{harmonic}} \;-\; \tfrac{E_J}{24}\hat\varphi^4 \;(-E_J,\ \text{a constant}).
+\end{equation}
+
+\paragraph{Step 1: the harmonic part.} Compare with $\frac{p^2}{2m} + \frac12 m\omega^2x^2$: ``mass'' $m = 1/(8E_C)$,
+$m\omega^2 = E_J$, so $\omega_p = \sqrt{E_J/m} = \sqrt{8E_JE_C}$ (the \emph{plasma frequency}). The usual ladder operators
+$x = \sqrt{1/(2m\omega)}\,(b+b^\dagger)$, $p = i\sqrt{m\omega/2}\,(b^\dagger-b)$ give here
+\begin{equation}
+\hat\varphi = \Big(\frac{2E_C}{E_J}\Big)^{1/4}(b+b^\dagger),\qquad
+\hat N = \frac{i}{2}\Big(\frac{E_J}{2E_C}\Big)^{1/4}(b^\dagger-b),\qquad
+4E_C\hat N^2 + \tfrac{E_J}{2}\hat\varphi^2 = \omega_p\big(b^\dagger b + \tfrac12\big).
+\end{equation}
+(Check: $\sqrt{1/(2m\omega_p)} = \sqrt{4E_C/\sqrt{8E_JE_C}} = (2E_C/E_J)^{1/4}$.) The zero-point phase spread
+$\varphi_{\rm zpf} = (2E_C/E_J)^{1/4} \approx 0.4$ for $E_J/E_C = 80$: small, so the expansion is justified.
+
+\paragraph{Step 2: the quartic part.} $-\frac{E_J}{24}\hat\varphi^4 = -\frac{E_J}{24}\cdot\frac{2E_C}{E_J}(b+b^\dagger)^4
+= -\frac{E_C}{12}(b+b^\dagger)^4$. Expand $(b+b^\dagger)^4$ (16 products of four operators) and keep only the products
+with two $b$ and two $b^\dagger$: the others change the number of excitations by $\pm2$ or $\pm4$, i.e.\ they couple
+levels $\sim2\omega_p\approx 10$\,GHz apart, and their effect is a tiny second-order shift (the same argument as the
+RWA, \S\ref{sec:drive}). There are $\binom42 = 6$ such orderings. Bringing each to normal order with $[b,b^\dagger] = 1$:
+\[
+\begin{aligned}
+b^\dagger b^\dagger b b &= b^{\dagger2}b^2, &
+b^\dagger b b^\dagger b &= b^{\dagger2}b^2 + b^\dagger b, &
+b^\dagger b b b^\dagger &= b^{\dagger2}b^2 + 2b^\dagger b,\\
+b b^\dagger b^\dagger b &= b^{\dagger2}b^2 + 2 b^\dagger b, &
+b b^\dagger b b^\dagger &= b^{\dagger2}b^2 + 3b^\dagger b + 1, &
+b b b^\dagger b^\dagger &= b^{\dagger2}b^2 + 4b^\dagger b + 2,
+\end{aligned}
+\]
+summing to $6\,b^{\dagger2}b^2 + 12\,b^\dagger b + 3$. With $b^{\dagger2}b^2 = n(n-1)$:
+\[
+-\frac{E_C}{12}\big(6n(n-1) + 12n + 3\big) = -\frac{E_C}{2}n(n-1) - E_C\,n - \frac{E_C}{4}.
+\]
+
+\paragraph{Step 3: together.} Dropping constants,
+\begin{equation}
+H \approx \omega_{01}\, b^\dagger b + \frac{\alpha}{2}\, b^\dagger b^\dagger b b
+  = \omega_{01}\, n + \frac{\alpha}{2}\, n(n-1),\qquad
+\omega_{01} = \sqrt{8E_JE_C} - E_C,\quad \alpha = -E_C .
+\label{eq:duffing}
+\end{equation}
+So the levels are $E_0 = 0$, $E_1 = \omega_{01}$, $E_2 = 2\omega_{01} + \alpha$: the $1\to2$ transition is
+$\omega_{12} = \omega_{01} + \alpha$. The $-E_C$ in $\omega_{01}$ is the quartic term's shift of the first level
+(the junction is ``softer'' than a parabola, so every level is a bit lower), and $\alpha = -E_C$ says each further
+level is lowered more. Numbers: $E_C/2\pi = 0.21$\,GHz and $f_{01} = 5.12$\,GHz need $\sqrt{8E_JE_C} = 5.33$\,GHz,
+i.e.\ $E_J/2\pi = 16.9$\,GHz and $E_J/E_C = 81$: a transmon. (The playground's ``qubit'' tab does the exact version:
+it diagonalises eq.~(1) in the charge basis and fits $E_J, E_C$ to $f_{01}$ and $\alpha$; at $E_J/E_C\sim80$ the exact
+$\alpha$ differs from $-E_C$ by a few percent, which is why the simulator takes $\alpha$ as its own parameter rather
+than deriving it.)
+
+\paragraph{Why only three levels.} A pulse resonant with $0\to1$ can reach $\ket2$ (detuned by $|\alpha|$) but $\ket3$
+is detuned by $|\alpha|$ again from $\ket2$ and needs one more photon; at our drive strengths its population is
+$\lesssim(\Omega/\alpha)^4$ smaller than $\ket2$'s. Three levels capture leakage, the AC Stark shift and DRAG; two would
+miss all of them (\code{n\_levels: 2} turns them off, for tests).
+
+\paragraph{The anharmonicity $\alpha$.} It is set by the charging energy, i.e.\ by the \emph{capacitance} of
+the qubit, not by its couplings (couplings only add small corrections). Typical values $\alpha/2\pi \approx
+-200\dots-340$\,MHz, quoted in GHz like every energy. It is what makes the transmon a qubit: a pulse resonant
+with $0\to1$ is off-resonant with $1\to2$ by $|\alpha|$. If a pulse is too short (its spectrum too wide compared
+to $|\alpha|$) it excites $\ket2$: \emph{leakage}.
+
+\paragraph{The levels are energy eigenstates.} $\ket0,\ket1,\ket2$ are the lowest eigenstates of
+eq.~(\ref{eq:duffing}), not charge states (each is a superposition of many charge states $\ket{N}$).
+\where{\code{QubitParams.alpha\_ghz}; the term $\frac{\alpha}{2}n(n-1)$ is in \code{ChipState.\_local\_h}.}
+
+%=====================================================================================================
+\section{Flux tuning: the asymmetric SQUID}\label{sec:flux}
+
+The junction is replaced by a SQUID: two junctions $E_{J1}, E_{J2}$ in a loop threaded by a flux $\Phi$. It acts
+as one junction with a flux-dependent energy
+\begin{equation}
+E_J(\Phi) = (E_{J1}+E_{J2})\sqrt{\cos^2(\pi\phi) + d^2\sin^2(\pi\phi)},\qquad
+\phi = \Phi/\Phi_0,\quad d = \frac{E_{J1}-E_{J2}}{E_{J1}+E_{J2}} .
+\end{equation}
+\paragraph{Derivation.} The two junctions have phases $\varphi_1,\varphi_2$; flux quantisation around the loop fixes
+$\varphi_1 - \varphi_2 = 2\pi\phi$. Write $\varphi_{1,2} = \varphi \pm \pi\phi$ ($\varphi$ = the phase the rest of the
+circuit sees). The potential energy is
+\[
+-E_{J1}\cos(\varphi+\pi\phi) - E_{J2}\cos(\varphi-\pi\phi)
+= -(E_{J1}+E_{J2})\cos(\pi\phi)\cos\varphi + (E_{J1}-E_{J2})\sin(\pi\phi)\sin\varphi .
+\]
+A combination $-A\cos\varphi + B\sin\varphi$ equals $-\sqrt{A^2+B^2}\cos(\varphi + \varphi_0)$ with $\tan\varphi_0 = B/A$.
+The constant offset $\varphi_0$ is a shift of the variable and changes no energy level, so the SQUID is one junction of
+energy $\sqrt{A^2+B^2} = (E_{J1}+E_{J2})\sqrt{\cos^2\pi\phi + d^2\sin^2\pi\phi}$. (We neglect the loop inductance:
+the flux in the loop is the applied one.)
+
+\paragraph{The frequency.} Since $\omega_{01} + E_C = \sqrt{8E_JE_C} \propto E_J^{1/2}$ and $\alpha = -E_C$ does not
+depend on flux, $f(\phi) - \alpha = (f_{\max}-\alpha)\,[E_J(\phi)/E_J(0)]^{1/2}$, and $E_J(\phi)/E_J(0) =
+\sqrt{\cos^2 + d^2\sin^2}$:
+\begin{equation}
+\boxed{\,f(\phi) = (f_{\max} - \alpha)\,\big[\cos^2(\pi\phi) + d^2\sin^2(\pi\phi)\big]^{1/4} + \alpha\,}
+\label{eq:flux}
+\end{equation}
+(here $\alpha$ in GHz). Properties:
+\begin{itemize}
+\item $f(0) = f_{\max}$ is the \textbf{maximum}. Flux only tunes the qubit \emph{down}; it never disappears, it
+      just moves to a lower frequency, down to
+      $f_{\min} = f(\pm\tfrac12) = (f_{\max}-\alpha)\sqrt d + \alpha$.
+\item \textbf{Why the asymmetry $d$:} with $d=0$ (identical junctions) $E_J$ would vanish at $\phi=\tfrac12$ and the
+      frequency would collapse; real chips use asymmetric SQUIDs to limit the tuning range and the sensitivity to
+      flux noise. $d$ sets $f_{\min}$, so it decides how far a team can move a qubit (e.g.\ to bring two qubits into
+      resonance, or away from a defect).
+\item $\partial f/\partial\phi = 0$ at $\phi = 0$: the ``sweet spot'', first-order insensitive to flux noise. Away
+      from it the slope grows, so flux noise causes more dephasing (useful later for the ``sick qubit'' anomaly).
+\end{itemize}
+The public flux range is $\phi\in[-0.5,0.5]$. In the simulation flux changes are instantaneous and persist
+until changed.
+\where{\code{QubitParams.frequency\_ghz} (eq.~\ref{eq:flux}), \code{ChipState.set\_flux}, \code{ChipState.detuning}.}
+
+%=====================================================================================================
+\section{The rotating frame and the static Hamiltonian}\label{sec:frame}
+
+In the lab frame the static Hamiltonian is
+\begin{equation}
+H_{\rm lab} = \sum_q \Big[\omega_q(\phi_q)\, n_q + \frac{\alpha_q}{2} n_q(n_q-1)\Big] + \sum_{i<j}\chi_{ij}\, n_i n_j ,
+\end{equation}
+where $\omega_q = 2\pi f_q$ and the last term is a static ZZ coupling (\S\ref{sec:twoq}). The qubits oscillate at
+$\sim5$\,GHz, which is useless to simulate. We move to the frame where every qubit rotates at its own fixed
+\textbf{reference frequency} $\omega_{{\rm ref},q} = 2\pi f_{\max,q}$:
+\begin{equation}
+\tilde\psi = U(t)\psi,\quad U(t) = \exp\Big(i\sum_q \omega_{{\rm ref},q}\, n_q\, t\Big),\qquad
+\tilde H = U H U^\dagger + i\dot U U^\dagger = H - \sum_q \omega_{{\rm ref},q} n_q .
+\end{equation}
+Hence, with $\Delta_q(t) = 2\pi\big(f_q(\phi_q(t)) - f_{\max,q}\big)$ (zero at flux 0):
+\begin{equation}
+\boxed{\,H_0 = \sum_q \Big[\Delta_q\, n_q + \frac{\alpha_q}{2}\,n_q(n_q-1)\Big] + \sum_{i<j}\chi_{ij}\,n_in_j\,}
+\label{eq:h0}
+\end{equation}
+$H_0$ is \textbf{diagonal} in the basis $\ket{x}$, with energy
+$E_x = \sum_q[\Delta_q x_q + \tfrac{\alpha_q}2 x_q(x_q-1)] + \tfrac12\sum_{ij}\chi_{ij}x_ix_j$.
+Every density matrix in the code and in these notes is in this frame. Note: the frame is fixed (it does not follow
+the flux), so a tuned qubit visibly rotates at $\Delta_q$; this is physical, a Ramsey experiment sees it.
+\where{\code{ChipState.\_local\_h} (one qubit), \code{ChipState.energies} (the vector $E_x$),
+\code{ChipState.e\_cross} (the $\chi$ part).}
+
+%=====================================================================================================
+\section{Driving the qubit: pulses, RWA, DRAG}\label{sec:drive}
+
+\subsection{From the lab drive to the frame}
+A microwave line couples capacitively to the qubit's charge, $\hat N \propto i(b^\dagger - b)$; up to a
+convention for the phase we write the lab drive as
+\begin{equation}
+H_d^{\rm lab}(t) = \Omega(t)\cos(\omega_d t - \varphi)\,(b + b^\dagger),
+\end{equation}
+with $\omega_d$ the drive frequency and $\varphi$ the drive phase (\code{phase\_rad}). In the frame of
+\S\ref{sec:frame}, $b \to b\,e^{-i\omega_{\rm ref}t}$. Writing the cosine as exponentials:
+\[
+\frac{\Omega}{2}\big(e^{i(\omega_dt-\varphi)} + e^{-i(\omega_dt-\varphi)}\big)\big(b e^{-i\omega_{\rm ref}t} + b^\dagger e^{i\omega_{\rm ref}t}\big).
+\]
+Two terms rotate at $\pm(\omega_d - \omega_{\rm ref})$ (slow), two at $\pm(\omega_d+\omega_{\rm ref})\approx\pm 2\pi\cdot10$\,GHz
+(fast). The \textbf{rotating-wave approximation} (RWA) drops the fast ones (their effect is of order
+$\Omega/2\omega\sim10^{-3}$). With $\delta = \omega_d - \omega_{\rm ref}$:
+\begin{equation}
+\boxed{\,H_d(t) = \frac12\Big[E(\tau)\, e^{-i(\delta t - \varphi)}\, b^\dagger + E^*(\tau)\, e^{+i(\delta t-\varphi)}\, b\Big]\,}
+\label{eq:hd}
+\end{equation}
+where $t$ is the \textbf{absolute} time since the start of the shot and $\tau = t - t_s$ the time since the start
+of the pulse. The drive oscillator is phase-continuous: its phase refers to $t$, not to the start of each pulse,
+exactly like a lab generator.
+
+\paragraph{Check of the axes.} Resonant ($\delta=0$), real $E$, two-level subspace: $\varphi = 0$ gives
+$\frac{E}{2}(b^\dagger + b) = \frac E2\sigma_x$ (rotation about $+X$); $\varphi=\pi/2$ gives
+$\frac E2(i b^\dagger - i b) = \frac E2\sigma_y$ (rotation about $+Y$), since $\sigma_y = -i\ket0\bra1 + i\ket1\bra0$.
+
+\paragraph{The sign of a later pulse (handout \S3.2, added 2026-12-10).} Two levels, $\sigma_+ = \ket1\bra0$, so
+$\sigma_x = \sigma_++\sigma_-$, $\sigma_y = i\sigma_+ - i\sigma_-$ and $e^{i\varphi}\sigma_+ + e^{-i\varphi}\sigma_-
+= \cos\varphi\,\sigma_x + \sin\varphi\,\sigma_y$: a resonant pulse of phase $\varphi$ is
+$R_\varphi = \exp[-\tfrac{i\theta}2(e^{i\varphi}\sigma_+ + {\rm h.c.})]$. Take the frame of the drive, at $f_d$; a qubit at
+$f_q$ there evolves freely under $H = 2\pi(f_q-f_d)\,n$, $n = \ket1\bra1$, so during $\Delta t$ (start to start; the
+pulses themselves are treated as short here, their own detuning is case~2 below) it gets $Z(\alpha) = e^{-i\alpha n}$
+with $\alpha = 2\pi(f_q-f_d)\Delta t$. Since $n = (1-\sigma_z)/2$, $Z(\alpha) = e^{-i\alpha/2}e^{+i\alpha\sigma_z/2}$: a
+rotation by $-\alpha$ about $+Z$, i.e.\ \emph{clockwise} seen from $+Z$ when $f_q > f_d$. Now move the free evolution
+through the second pulse. From $e^{i\alpha n}\sigma_+e^{-i\alpha n} = e^{i\alpha}\sigma_+$ (the operator raises $n$ by one),
+\[
+Z(-\alpha)\,R_\varphi\,Z(\alpha) = R_{\varphi+\alpha}
+\quad\Longrightarrow\quad
+R_\varphi\,Z(\alpha)\,R_{\varphi_1} = Z(\alpha)\,R_{\varphi+\alpha}\,R_{\varphi_1}.
+\]
+The $Z(\alpha)$ left at the end does not change populations (nor anything measured in $Z$). So
+\textbf{a later pulse acts as if its phase were higher by $2\pi(f_q-f_d)\Delta t$}; equivalently, to make it act as
+phase $\varphi$ relative to the qubit, program $\varphi - 2\pi(f_q-f_d)\Delta t$ (``lower each phase'', the handout's
+recipe). Same thing on the Bloch sphere: the state turned by $-\alpha$, so the pulse's axis is $+\alpha$ ahead of the
+state. Checked in the engine (\code{test\_drive\_phase\_sign\_against\_detuning}): $f_q - f_d = 2$\,MHz,
+$\Delta t = 125$\,ns ($\alpha = \pi/2$), two $\pi/2$ pulses; the second undoes the first ($P_1 = 0.004$) at
+$\varphi = \pi/2 = \pi - \alpha$, and completes it ($P_1 = 0.996$) at $\varphi = -\pi/2$. (The handout said ``lower''
+for a few hours on 10 Dec: wrong, fixed with this paragraph.)
+
+\subsection{Pulse shape and amplitude units}
+The envelope is a lifted Gaussian of duration $T$, $\sigma = T/4$, peak 1:
+\begin{equation}
+g(\tau) = \frac{e^{-(\tau-T/2)^2/2\sigma^2} - e_0}{1-e_0},\qquad e_0 = e^{-(T/2)^2/2\sigma^2} = e^{-2},\qquad 0\le\tau\le T .
+\end{equation}
+Lifting makes the pulse start and end exactly at zero (no spectral splatter from a jump). The complex envelope is
+\begin{equation}
+E(\tau) = 2\pi K_q\, A\, \big[g(\tau) + i\beta\,\dot g(\tau)\big],
+\end{equation}
+with $A$ = \code{amplitude} (hardware units, $|A|\le1$), $K_q$ = \code{drive\_ghz\_per\_au} (hidden: GHz of Rabi
+frequency per amplitude unit at the peak) and $\beta$ = \code{drag} (ns).
+
+\paragraph{Rotation angle and the $\pi$-pulse.} In the two-level approximation, resonant, the rotation angle is
+$\theta = \int_0^T 2\pi K_q A\, g(\tau)\,\dd\tau$. The area of the lifted Gaussian is
+\[
+\int_0^T g\,\dd\tau = \frac{\sigma\sqrt{2\pi}\,\mathrm{erf}\!\big(\tfrac{T}{2\sqrt2\sigma}\big) - T e_0}{1-e_0}
+= \frac{\big(\tfrac{\sqrt{2\pi}}4\mathrm{erf}(\sqrt2) - e^{-2}\big)T}{1-e^{-2}} \approx 0.5353\,T .
+\]
+So a $\pi$-pulse needs $A_\pi = \dfrac{1}{2\cdot0.5353\,T\,K_q}$; for $T = 40$\,ns, $A_\pi \approx 0.0234/K_q$.
+Teams do not know $K_q$: they find $A_\pi$ with a Rabi experiment.
+
+\subsection{What a pulse does: the different cases}\label{sec:cases}
+Work in the frame of the drive, two levels first. For a square pulse of Rabi frequency $\Omega$ and detuning
+$\Delta = \omega_d - \omega_{01}$, $H = -\frac{\Delta}{2}\sigma_z + \frac{\Omega}{2}\sigma_x$ (in the drive frame the qubit
+rotates at $\omega_{01}-\omega_d = -\Delta$). Write $H = \frac{\Omega_R}{2}\,\hat m\cdot\vec\sigma$ with $\Omega_R = \sqrt{\Omega^2+\Delta^2}$
+and unit axis $\hat m = (\Omega, 0, -\Delta)/\Omega_R$; then $e^{-iHt} = \cos\frac{\Omega_Rt}2 - i\sin\frac{\Omega_Rt}2\,\hat m\cdot\vec\sigma$
+(because $(\hat m\cdot\vec\sigma)^2 = 1$), and $\bra1e^{-iHt}\ket0 = -i\sin\frac{\Omega_Rt}{2}\,\frac{\Omega}{\Omega_R}$, so from $\ket0$
+\begin{equation}
+P_1(t) = \frac{\Omega^2}{\Omega^2+\Delta^2}\,\sin^2\!\Big(\frac{\sqrt{\Omega^2+\Delta^2}}{2}\,t\Big).
+\label{eq:rabi}
+\end{equation}
+\begin{description}
+\item[Resonant ($\Delta=0$).] Full oscillation, angle $\theta = \int\Omega\,\dd t$: the Rabi experiment.
+\item[Detuned.] Faster but incomplete oscillation, maximum $\Omega^2/(\Omega^2+\Delta^2)$; on the Bloch sphere the rotation
+  axis tilts out of the equator. A pulse that misses the qubit by $|\Delta|\gg\Omega$ does nothing: this is what
+  happens if the frequency is not updated after a flux change, and what the blockade law exploits.
+\item[Spectroscopy line width.] A $\pi$-pulse of length $T$ excites the qubit over a band $\sim 1/T$ (eq.~\ref{eq:rabi}
+  with $\Omega\sim\pi/T$): long weak pulses give narrow lines (precise frequency), short ones wide lines.
+\item[Two-photon $0\to2$.] $\ket2$ is reached directly by two drive photons when $2\omega_d = 2\omega_{01}+\alpha$,
+  i.e.\ at $f_d = f_{01} + \alpha/2$, with an effective rate of order $\Omega^2/|\alpha|$: visible only with strong
+  drive (the dashed line of the playground's flux map).
+\end{description}
+
+\paragraph{The third level during a pulse: AC Stark shift.} Now keep $\ket2$, drive resonant with $0\to1$. In the drive
+frame $\ket1$ and $\ket2$ differ in energy by $\alpha$ and are coupled by $\bra2 H_d\ket1 = \sqrt2\,\Omega/2$ (the $\sqrt2$
+of $b^\dagger$). Second-order perturbation theory shifts $\ket1$ by
+\begin{equation}
+\delta E_1 = -\frac{|\sqrt2\,\Omega/2|^2}{\alpha} = -\frac{\Omega^2}{2\alpha}
+\quad\Rightarrow\quad \text{the } 0\to1 \text{ line moves up by } \frac{\Omega^2}{2|\alpha|} \text{ during the pulse.}
+\end{equation}
+Example (dev q3, 16\,ns $\pi$-pulse): peak $\Omega/2\pi = 58$\,MHz, $\alpha/2\pi = -198$\,MHz $\Rightarrow$ shift
+$8.6$\,MHz at the peak. The pulse is therefore slightly detuned while it acts and misses $\ket1$: $P_1 = 0.984$.
+
+\paragraph{DRAG: two different optima.} The quadrature term $i\beta\dot g$ (\emph{Derivative Removal by Adiabatic Gate},
+Motzoi et al.\ 2009; Gambetta et al.\ 2011) fights the two effects of $\ket2$: \emph{leakage} into it, and the
+\emph{phase error} from the AC Stark shift it causes. They need different $\beta$, and our pulses (fixed carrier
+frequency) cannot fix both at once. Setup: drive frame resonant with $0\to1$, three levels, energies $0, 0, \alpha$;
+write $\Omega_x(t) = 2\pi KA\,g(t)$ and $\Omega_y = \beta\,\dot\Omega_x$, so $E = \Omega_x + i\Omega_y$ and
+\[
+H(t) = \alpha\ket2\bra2 + \tfrac12\big(E\,b^\dagger + E^*b\big)
+= \alpha P_2 + \tfrac{\Omega_x}{2}\big(\sigma_x^{01} + \sqrt2\sigma_x^{12}\big) + \tfrac{\Omega_y}{2}\big(\sigma_y^{01} + \sqrt2\sigma_y^{12}\big),
+\]
+with $\sigma_x^{jk} = \ket k\bra j + \ket j\bra k$, $\sigma_y^{jk} = i\ket k\bra j - i\ket j\bra k$ (so $\tfrac12(iX b^\dagger - iXb)$ gives
+$\tfrac X2\sigma_y$; the $\sqrt2$ is $\bra2b^\dagger\ket1$).
+
+\emph{(a) Leakage.} Remove the $\Omega_x$ coupling to $\ket2$ with a small frame change $V = e^{K}$,
+$K = \frac{\sqrt2\,\Omega_x}{2\alpha}\big(\sigma_+ - \sigma_-\big)$, $\sigma_+ = \ket2\bra1$, $\sigma_- = \ket1\bra2$
+($K^\dagger = -K$, so $V$ is unitary). To first order in $\Omega/\alpha$ the new Hamiltonian is
+$H' = H + [K,H] + i\dot K$. Using $[\sigma_\pm, P_2] = \mp\sigma_\pm$ we get $[K, \alpha P_2] = -\frac{\sqrt2\Omega_x}{2}\sigma_x^{12}$,
+which cancels the $\Omega_x$ term on $1\leftrightarrow2$. But the frame moves in time: $i\dot K = \frac{\sqrt2\dot\Omega_x}{2\alpha}\,
+i(\sigma_+-\sigma_-) = \frac{\sqrt2\dot\Omega_x}{2\alpha}\sigma_y^{12}$. The remaining coupling to $\ket2$ is
+$\frac{\sqrt2}{2}\big(\Omega_y + \dot\Omega_x/\alpha\big)\sigma_y^{12}$, which vanishes for
+\begin{equation}
+\beta_{\rm leak} = -\frac1\alpha .
+\end{equation}
+
+\emph{(b) Phase error.} Now look only at $\{\ket0,\ket1\}$. The coupling of $\ket1$ to $\ket2$ shifts $\ket1$ by
+$\Delta_S(t) = -\Omega_x^2/(2\alpha)$ (AC Stark, previous paragraph), i.e.\ adds $\Delta_S\ket1\bra1 = -\frac{\Delta_S}2\sigma_z + $
+const, with $\sigma_z = \ket0\bra0-\ket1\bra1$. The qubit Hamiltonian is
+$\tfrac{\Omega_x}2\sigma_x + \underbrace{\tfrac{\Omega_x^2}{4\alpha}\sigma_z + \tfrac{\Omega_y}2\sigma_y}_{\text{error }H_e}$.
+Go to the ``toggling'' frame of the ideal rotation, $U_x = e^{-i\theta(t)\sigma_x/2}$, $\theta(t) = \int_0^t\Omega_x$:
+there $\sigma_z\to\sigma_z\cos\theta + \sigma_y\sin\theta$ and $\sigma_y\to\sigma_y\cos\theta - \sigma_z\sin\theta$ (from
+$e^{i\theta\sigma_x/2}\sigma_ze^{-i\theta\sigma_x/2}$ and $[\sigma_x,\sigma_z] = -2i\sigma_y$, $[\sigma_x,\sigma_y] = 2i\sigma_z$).
+To first order the gate error is $\int H_e$ in that frame; its $\sigma_z$ and $\sigma_y$ parts are
+\[
+\int\!\Big(\tfrac{\Omega_x^2}{4\alpha}\cos\theta - \tfrac{\beta\dot\Omega_x}{2}\sin\theta\Big)\dd t,\qquad
+\int\!\Big(\tfrac{\Omega_x^2}{4\alpha}\sin\theta + \tfrac{\beta\dot\Omega_x}{2}\cos\theta\Big)\dd t .
+\]
+Integrate the $\dot\Omega_x$ terms by parts, with $\Omega_x = 0$ at both ends (the lifted Gaussian) and
+$\dot\theta = \Omega_x$: $\int\dot\Omega_x\sin\theta = -\int\Omega_x^2\cos\theta$, $\int\dot\Omega_x\cos\theta = \int\Omega_x^2\sin\theta$.
+Both parts become $\big(\frac1{4\alpha} + \frac\beta2\big)\int\Omega_x^2(\cos\theta\ \text{or}\ \sin\theta)$, zero for
+\begin{equation}
+\beta_{\rm phase} = -\frac{1}{2\alpha}\qquad(\alpha \text{ in rad/ns}).
+\end{equation}
+(The full fix of both needs also a time-dependent detuning of the carrier, which our API does not offer.)
+
+\emph{Simulator check} (q3-like qubit, $\alpha/2\pi = -198$\,MHz, strong drive $K = 0.3$, $\pi$-pulses):
+\begin{center}\small
+\begin{tabular}{lcccc}
+\toprule
+& $-1/(2\alpha)$ & $-1/\alpha$ & best $\beta$ for $P_1$ & best $\beta$ for $P_2$\\
+\midrule
+$T = 10$\,ns & 0.40 & 0.80 & 0.39 ($P_1 = 0.9988$) & 0.81 ($P_2$: $2.3\times10^{-3}\to1.5\times10^{-6}$)\\
+$T = 6$\,ns & 0.40 & 0.80 & 0.45 ($P_1 = 0.967$) & 0.74 ($P_2$: $0.14\to2.7\times10^{-3}$)\\
+\bottomrule
+\end{tabular}
+\end{center}
+At 10\,ns the first-order theory is exact to the grid; at 6\,ns ($\Omega\sim|\alpha|$) higher orders move both
+optima. The wrong sign makes everything worse ($\beta = -0.5$: $P_1 = 0.92$). So a team's DRAG scan finds
+$-1/(2\alpha)$ if it maximises $P_1$, $-1/\alpha$ if it minimises the third IQ cloud: both are legitimate, and
+finding either measures $\alpha$.
+
+\paragraph{Leakage to $\ket2$: when does it happen?} Leakage needs drive power at the $1\to2$ frequency, i.e.\ $|\alpha|$
+away from the carrier. A Gaussian of width $\sigma = T/4$ has spectrum $\propto e^{-(2\pi\sigma f)^2/2}$, so the
+amplitude available at $f = |\alpha|$ is $\sim e^{-(\pi T|\alpha|/2)^2/2}$:
+\begin{center}\small
+\begin{tabular}{rccc}
+\toprule
+$T$ (ns) & $\pi T|\alpha|/2$ & spectral amplitude at $|\alpha|$ & simulated $P_2$ after a $\pi$-pulse ($\beta=0$)\\
+\midrule
+16 & 5.0 & $4\times10^{-6}$ & $1\times10^{-4}$\\
+8  & 2.5 & $0.04$ & $0.03$\\
+6  & 1.9 & $0.17$ & $0.15$\\
+4  & 1.2 & $0.47$ & $0.39$\\
+\bottomrule
+\end{tabular}
+\end{center}
+(q3, $|\alpha| = 0.198$\,GHz; the lifted Gaussian's small sidelobes set the floor at long $T$.) \textbf{So leakage is
+visible only for $T\lesssim 8$\,ns}, which needs $A_\pi = 0.0234\cdot5/K \le 1$, i.e.\ $K \gtrsim 0.12$\,GHz/a.u. On the
+dev device four qubits have $K \le 0.067$: their shortest $\pi$-pulse is $\approx 14$\,ns and leakage stays $\sim10^{-4}$.
+q2 has a strong drive, $K = 0.18$ (M5, \S\ref{sec:leak}): $\pi$-pulses down to 5.2\,ns and a visible third IQ cloud.
+\where{\code{\_envelope} ($g,\dot g$), the line \code{drive = amp * (g + 1j*drag*gdot) * exp(1j*phase)} in
+\code{ChipState.pulse\_unitary}.}
+
+%=====================================================================================================
+\section{How a pulse is propagated in the code (\code{pulse\_unitary})}\label{sec:pulse}
+
+During a pulse on qubit $k$ the Hamiltonian is $H(t) = H_0 + H_d(t)$ (eqs.~\ref{eq:h0}, \ref{eq:hd}). We need the
+propagator $\mathcal U = \mathcal T\exp(-i\int H\,\dd t)$ from $t_0$ to $t_1 = t_0 + T$. Four steps.
+
+\paragraph{Step 1: the drive frame.} The factor $e^{-i\delta t}$ oscillates fast if the drive is detuned. Remove it
+with $R(t) = e^{-i\delta n_k t}$, $\psi = R(t)\psi'$. Using $R^\dagger b^\dagger R = b^\dagger e^{i\delta t}$
+(because $b^\dagger$ raises $n_k$ by one),
+from $i\partial_t(R\psi') = HR\psi'$ we get $i\dot\psi' = H'\psi'$ with $H' = R^\dagger H R - iR^\dagger\dot R$, and
+$-iR^\dagger\dot R = -\delta n_k$. $H_0$ commutes with $R$ (both diagonal), so
+\begin{equation}
+H' = H_0 - \delta\, n_k + \frac12\Big[E(\tau)e^{i\varphi} b_k^\dagger + E^*(\tau)e^{-i\varphi} b_k\Big].
+\end{equation}
+Now the only time dependence is the smooth envelope $E(\tau)$.
+
+\paragraph{Step 2: blocks.} $H_0$ is diagonal and the drive acts on qubit $k$ only. Split every basis state into the
+configuration $c$ of the other $N-1$ qubits and the level $a$ of qubit $k$: $\ket x = \ket c\otimes\ket a_k$. Then
+\begin{equation}
+H' = \sum_c \ket c\bra c\otimes h_c(\tau),\qquad
+h_c(\tau) = \operatorname{diag}\big(E_{(c,a)} - \delta a\big)_{a=0,1,2} + \frac12\Big[E(\tau)e^{i\varphi}b^\dagger + E^*(\tau)e^{-i\varphi} b\Big],
+\end{equation}
+a $3\times3$ matrix for each $c$. Different $c$ never mix, so $\mathcal U' = \sum_c\ket c\bra c\otimes u_c$: we only
+need $3^{N-1} = 81$ small $3\times3$ propagators instead of one $243\times243$. This is also exactly how a
+\emph{conditional} frequency shift (the blockade, \S\ref{sec:laws}) makes a pulse ``miss'': in the blocks where a
+neighbour is excited, the diagonal is shifted and the drive is off-resonant.
+
+\paragraph{Step 2b (M3): several active qubits in a common frame.} With a near-resonant exchange
+(\S\ref{sec:exchange-model}) the drive on $k$ is no longer the only non-diagonal term: the near pair must be in the
+block too. The block is then an \emph{active set} $A$ (the driven qubit plus every qubit of a near pair; usually just
+$\{k\}$), of dimension $D = 3^{|A|}$, and $c$ runs over the $3^{N-|A|}$ configurations of the others.
+
+Our frame has every qubit rotating at its own $\omega_{{\rm ref},q} = 2\pi f_{\max,q}$, so the exchange between $a$ and
+$b$ carries a phase $J\,b_a^\dagger b_b\,e^{i(\omega_{{\rm ref},a}-\omega_{{\rm ref},b})t}$, and the drive one at its own
+detuning. Both oscillations disappear if all of $A$ rotate at one \emph{common} frequency $\omega_c$ (the drive's,
+$\omega_c = 2\pi f_d$, during a pulse; the mean $\omega_{\rm ref}$ of the cluster during free evolution):
+\begin{equation}
+\psi_{\rm ours}(t) = e^{-ikt}\,\psi_{\rm common}(t),\qquad k = \sum_{q\in A}(\omega_c-\omega_{{\rm ref},q})\,n_q,
+\end{equation}
+($k$ is diagonal: on a state $s$ of $A$ it is the number $k_s = \sum_{q\in A}(\omega_c-\omega_{{\rm ref},q})s_q$).
+\emph{Derivation.} With $W(t) = e^{ikt}$, $\psi_{\rm common} = W\psi_{\rm ours}$ obeys
+$i\dot\psi_{\rm common} = \big(WHW^\dagger + i\dot WW^\dagger\big)\psi_{\rm common} = \big(WHW^\dagger - k\big)\psi_{\rm common}$. Now conjugate
+each term of $H$ (our frame) with $W$:
+\begin{itemize}
+\item diagonal terms ($H_0$, blockade, far shifts) commute with $W$: they stay, and $-k$ is added to the diagonal;
+\item an exchange term $J\,b_a^\dagger b_b\,e^{i(\omega_{{\rm ref},a}-\omega_{{\rm ref},b})t}$ moves one excitation from $b$ to
+  $a$, so $Wb_a^\dagger b_bW^\dagger = b_a^\dagger b_b\,e^{i(k_a-k_b)t}$ with $k_q = \omega_c-\omega_{{\rm ref},q}$ (the change of
+  $k$ per excitation of $q$). The total phase is $e^{i(\omega_{{\rm ref},a}-\omega_{{\rm ref},b}+\omega_{{\rm ref},b}-\omega_{{\rm ref},a})t} = 1$:
+  the exchange is \emph{constant} in the common frame, whatever $\omega_c$;
+\item the drive $\frac12E\,e^{-i(\delta_kt-\varphi)}b_k^\dagger$, $\delta_k = \omega_d - \omega_{{\rm ref},k}$, picks up
+  $e^{ik_kt} = e^{i(\omega_c-\omega_{{\rm ref},k})t}$: constant if $\omega_c = \omega_d$.
+\end{itemize}
+So every block is
+\begin{equation}
+h_c(\tau) = \operatorname{diag}\big(E_{(c,s)} - k_s\big)_s + V_{\rm near} + \tfrac12\big[E(\tau)e^{i\varphi}\tilde b_k^\dagger + {\rm h.c.}\big],
+\end{equation}
+time-dependent only through the envelope. The blocks still decouple because the exchange and the drive move excitations
+only \emph{inside} $A$, so they never change the configuration $c$ of the others. Step 4 becomes $u_c \to
+e^{-ik t_1}\,u_c\,e^{ik t_0}$ (back from the common frame at the absolute times). For $A = \{k\}$ we have $k = \delta_k
+n_k$ and $e^{-ikt}$ is exactly the $R(t)$ of Step 1: Step 2b contains steps 1--4 as a special case. During free
+evolution (no drive) $\omega_c$ is arbitrary; we take the mean $\omega_{\rm ref}$ of the cluster.
+
+\paragraph{The drive in the dressed basis.} The engine's basis is dressed by the far exchange (\S\ref{sec:exchange-model}):
+state $\ket{\tilde m} = \mathcal S\ket m$. For a single pair $\mathcal S = S$; in general
+\begin{equation}
+\mathcal S = \prod_{\text{pairs }(a,b)}\;\sum_{\rm cfg}\ket{\rm cfg}\bra{\rm cfg}_{\rm spectators}\otimes S^{(ab)}_{\rm cfg},
+\label{eq:bigS}
+\end{equation}
+one $9\times9$ dressing of the pair per configuration of its spectators (a blockade or ZZ partner moves the pair's
+detunings, so the admixtures $J/\Delta$ change at \emph{first} order: e.g.\ $\Delta = 95\to45$\,MHz when a
+$50$\,MHz blockade partner is excited). In the dressed basis the drive operator is $\tilde b_k = \mathcal S^\dagger b_k
+\mathcal S$. A pair whose members and spectators do not include $k$ has its factor commute with $b_k$, and it cancels.
+What is left changes the state of two kinds of qubits besides $k$:
+\begin{itemize}
+\item the \emph{partners} of $k$ (pairs that contain $k$): $\tilde b_k$ has elements $\sim J/\Delta$ that flip them;
+\item the members of pairs of which $k$ is a \emph{spectator}: driving $k$ changes the configuration, hence the
+  dressing $S^{(ab)}_{\rm cfg}$ of that pair, and $\tilde b_k$ has elements $\sim J/\Delta_{\rm cfg}-J/\Delta_{\rm cfg'}$
+  that change the pair's state.
+\end{itemize}
+\emph{Why these elements matter (non-adiabatic dressing).} Take a pair with a far transition at detuning $\delta$, admixture
+$\epsilon = gJ/\delta$ ($g = 1,\sqrt2,\dots$). If the pulse is slow compared with $1/\delta$, the state follows the
+dressing and nothing is left behind. A pulse whose spectrum reaches $\delta$ is not adiabatic: it leaves part of the
+admixture, of order $\epsilon$ in amplitude, in the other dressed state. That is a real excitation: leakage into
+$\ket{20}$, a flip of the partner. Example (found with the independent QuTiP reference, \S\ref{sec:valid}): pair
+$(0,1)$ with $\ket{11}\leftrightarrow\ket{20}$ at $\delta = 63$\,MHz, $\epsilon = \sqrt2J/\delta = 0.04$. A 20\,ns pulse on $q_1$
+with $q_0$ in $\ket1$ leaves $\approx10^{-3}$ population in $\ket{20}$ and coherences $\approx0.02$. Dropping those
+elements gave trace distance $3\times10^{-2}$; the dev chip's textbook GHZ changed by $10^{-2}$. Until this check the
+engine kept only the part of $\tilde b_k$ diagonal in the partners, assuming the flips were off-resonant by
+$\Delta\ge cJ$. That is true in energy, but the leftover admixture is first order in $J/\delta$, not second.
+
+\emph{How big is the residue? (M6).} Taking every pair into every block is exact but expensive (a pulse on $q_3$ of
+the dev chip then involves all five qubits, $D = 243$). Most pulses are slow enough that a pair's residue is negligible,
+so the engine estimates it per pulse and takes the pair in only when it matters. In the dressed frame, the element of
+$\tilde b_k$ that moves the pair's excitation along a far transition $t$ is $\approx\epsilon_t$ ($\epsilon_t = g_tJ/\delta_t$,
+$g_t = \sqrt{(x_a+1)x_b}$ for a partner pair), or the \emph{change} of the admixture
+$\Delta\epsilon_t = g_tJ\,|1/\delta_t^{(k=0)} - 1/\delta_t^{(k=1)}|$ for a pair of which $k$ is a spectator. It drives a
+\emph{joint} process: one drive photon flips $k$ and moves the pair's excitation. Its energy mismatch is
+\[
+\nu = \delta_t \pm \Delta_k,\qquad \Delta_k = \omega_k + \textstyle\sum_q\chi_{kq}x_q - \omega_d,
+\]
+$\Delta_k$ being $k$'s own detuning from the drive, which is \emph{conditional} (a blockade partner in $\ket1$ moves $k$'s
+line by $\chi$). First-order time-dependent perturbation theory then gives the amplitude left in the other state:
+\begin{equation}
+a_t \approx \epsilon_t\,F(\nu),\qquad F(\nu) = \Big|\int_0^T\theta'(t)\,e^{i\nu t}\,\dd t\Big|,
+\label{eq:residue}
+\end{equation}
+with $\theta'(t) = |E(t)|$ the Rabi rate, so that $F(0) = \theta$ (the rotation angle) and $F$ falls off once the pulse
+is slow on the scale $1/\nu$. Our envelope is a \emph{lifted} Gaussian with corners at the ends, so $F$ falls only as a
+power of $\nu T$, not exponentially. Example: a 40\,ns $\pi/2$ pulse has $F = 0.022$ at 45\,MHz and $0.001$ at 269\,MHz.
+A pair goes into the block if $\max_{t,\text{config},\pm,\Delta_k} a_t > 10^{-3}$ (\code{PAIR\_TOL}), checking every
+spectator configuration (0/1) and every conditional $\Delta_k$ (also $\pm\chi_g$ if $k$ hosts the memory).
+\emph{The conditional detuning was essential.} With $\nu = \delta_t$ alone, the estimate said the textbook GHZ's
+pulse on $q_3$ could leave $q_4$ out. But $q_3$ is driven at its bare line while $q_4$ is excited, i.e.\ 50\,MHz
+off-resonance, and so is the joint process: the error was $8\times10^{-3}$. With $\nu = \delta\pm\Delta_k$ the
+selection is within $3\times10^{-4}$ of all-inclusive blocks on the dev chip (GHZ, random circuits, 6\,ns pulses).
+
+\emph{Known gap (found 9 Dec, challenge chip).} The estimate misses part of the effect for a pair of which $k$ is
+only a \emph{spectator}. Textbook GHZ on the challenge chip: $9.5\times10^{-4}$ from all-inclusive blocks, almost all
+from the two pulses on $q_4$ while its blockade partner $q_2$ is in superposition ($4\times10^{-4}$ each). Lowering
+\code{PAIR\_TOL} to $10^{-4}$ does not help ($7\times10^{-4}$, $3\times$ slower): the estimate for the pair
+$q_2$--$q_0$ is far below the observed error, which is close to $\Delta\epsilon\approx5.7\times10^{-4}$ itself rather
+than to $\Delta\epsilon\,F(\nu)$. The independent reference confirms that the all-inclusive block is the right one
+(piece $q_2$--$q_0$--$q_4$: $6.3\times10^{-4}$ selected, $8\times10^{-5}$ all-inclusive). Still within the
+$2\times10^{-3}$ target; the derivation of the spectator term is to be redone (open).
+
+\emph{What the engine does.} The active set of a pulse on $k$ is
+\[
+A = \{k\}\ \cup\ \text{near cluster}\ \cup\ \{\text{members of every pair that contains $k$ or has $k$ as a spectator, if its residue (\ref{eq:residue}) exceeds the tolerance}\}.
+\]
+The factors of eq.~(\ref{eq:bigS}) kept in $\mathcal S$ are those of pairs with \emph{both} members in $A$. They act
+inside $A$, apart from their own spectators outside $A$, which only condition them. So $\mathcal S$ restricted to the
+block is diagonal in the qubits outside: one unitary $\mathcal S_c$ per outside configuration $c$, \emph{exactly}, and
+$\tilde b_k = \mathcal S_c^\dagger b_k\mathcal S_c$ is used in full. A pair left out loses its residue (below the
+tolerance) and the partner-dependent drive strength, $O(\epsilon^2\theta)$. It must not enter $\mathcal S$ ``half'':
+the part of its $S$ diagonal in an outside member does not diagonalise the static Hamiltonian, and going to that frame
+would create spurious couplings $\sim\epsilon\Delta$.
+\where{\code{ChipState.\_pulse\_setup} (active set, frame vector $k$), \code{.\_dressed\_by}, \code{.\_block\_dressing},
+\code{.\_block\_setup}; \code{couplings.split\_exchange} returns one dressing per spectator configuration.}
+
+\paragraph{Step 3: time stepping.} Split $[0,T]$ into $M = \max\big(80, \lceil T/0.5\,\mathrm{ns}\rceil\big)$ steps of
+length $\Delta t$ and freeze the envelope at each step's midpoint $\tau_m$:
+\begin{equation}
+u_c \approx e^{-ih_c(\tau_M)\Delta t}\cdots e^{-ih_c(\tau_2)\Delta t}\,e^{-ih_c(\tau_1)\Delta t}.
+\end{equation}
+The midpoint rule is second order: the global error is $O\big((\Omega\Delta t)^2\big)$. The floor of 80 steps is for
+short pulses, which are strong: a 6\,ns $\pi$-pulse has a Rabi frequency $\sim7\times$ that of a 40\,ns one. With
+fixed 0.5\,ns steps the leakage of a 6\,ns pulse came out $P_2 = 0.0907$ instead of $0.0942$ (independent reference);
+with 80 steps the error is $<2\times10^{-4}$. A 40\,ns pulse already had 80 steps, so it is unchanged.
+
+\emph{Computing each step without diagonalising the block.} Until M5 each $e^{-ih\Delta t}$ was computed from an
+eigen-decomposition of $h$. With blocks of up to $D = 243$ that costs 50\,ms per step, 4\,s per pulse. Instead go to
+the $\mathcal S$ frame (the bare-like basis), where the drive is local on $k$:
+\begin{equation}
+h' = \mathcal S_c\,h^{(0)}_c\,\mathcal S_c^\dagger + X(\tau),\qquad X(\tau) = \tfrac12\big[E(\tau)e^{i\varphi}b_k^\dagger + {\rm h.c.}\big],
+\end{equation}
+($h^{(0)}_c$ = the static part of the block, diagonal plus near couplings). Split the static part into its
+\emph{diagonal} $D$ (all energies, anharmonicity, ZZ, blockade, frame terms) and the off-diagonal rest $O$ (the
+exchange couplings, $\sim J$, which in this frame are back as off-diagonal elements). Two facts make this cheap:
+\begin{itemize}
+\item $D + X(\tau)$ is block-diagonal over the states $r$ of the block's \emph{other} qubits: $D$ is diagonal and $X$
+  changes only $k$. So $L_m = e^{-i(D+X(\tau_m))\Delta t}$ is a batch of exact $3\times3$ exponentials (all steps, all
+  $c$ and $r$ at once).
+\item $O$ is static, so any function of $D+O$ is computed once per pulse.
+\end{itemize}
+Each step is then
+\begin{equation}
+U_m = P\,L_m\,P',\qquad P = e^{-i(D+O)\Delta t/2}\,e^{+iD\Delta t/2},\qquad P' = e^{+iD\Delta t/2}\,e^{-i(D+O)\Delta t/2}.
+\label{eq:split}
+\end{equation}
+\emph{Properties.} (1) With no drive, $L_m = e^{-iD\Delta t}$ and $U_m = e^{-i(D+O)\Delta t/2}e^{-i(D+O)\Delta t/2} =
+e^{-i(D+O)\Delta t}$, exact: a zero-amplitude pulse is exactly free evolution in the block. (2) Expand to second order
+in $\Delta t$: $U_m = e^{-i(D+O+X)\Delta t} + O\big(\Delta t^3[X,O]\big)$. The large diagonal terms (GHz detunings,
+anharmonicity, $\chi$) never appear in a commutator, only $X$ (the Rabi frequency $\Omega$) with $O$ ($\sim J$). A
+plain Strang split $e^{-ih^{(0)}\Delta t/2}e^{-iX\Delta t}e^{-ih^{(0)}\Delta t/2}$ has $[D,X]$ in its error instead.
+Tried first, it was $10\times$ less accurate ($1.7\times10^{-3}$ against the reference). (3) Without exchange in the
+block, $O = 0$, $P = P' = 1$, and eq.~(\ref{eq:split}) is exactly the midpoint propagator above. Over the pulse,
+\begin{equation}
+u_c = \mathcal S_c^\dagger\,P\,L_M\,K\,L_{M-1}\,K\cdots K\,L_1\,P'\,\mathcal S_c,\qquad K = P'P,
+\end{equation}
+so each step costs one matrix product ($K\cdot$) and a local $3\times3$ multiplication. Moreover $K$ comes from the
+static part only (energies and exchange), which conserves the block's total number of excitations: $K$ is
+block-diagonal by excitation-number sector (at most 51 states for 5 qubits instead of 243), and $K\cdot W$ is done
+sector by sector. With these 5-qubit blocks the old method took 82\,s for the dev GHZ.
+
+\paragraph{Step 4: back to the qubit frame.} $\psi(t_1) = R(t_1)\,\mathcal U'\,R(t_0)^\dagger\psi(t_0)$, i.e.
+\begin{equation}
+\big[u_c\big]_{ab} \;\longrightarrow\; e^{-i\delta a t_1}\,\big[u_c\big]_{ab}\,e^{+i\delta b t_0}.
+\end{equation}
+Because $t_0, t_1$ are absolute times, two pulses separated by an idle keep a well-defined relative phase.
+
+\paragraph{Applying it to $\rho$.} $\rho \to \mathcal U\rho\,\mathcal U^\dagger$ blockwise:
+$\rho'_{(c,a),(c',a')} = \sum_{b,b'} [u_c]_{ab}\,\rho_{(c,b),(c',b')}\,[u_{c'}]^*_{a'b'}$ (two batched matrix
+products; \code{einsum} does not use BLAS there and was $10\times$ slower on big blocks).
+
+\paragraph{Decoherence during the pulse.} The full generator is $\mathcal L = \mathcal L_H + \mathcal D$ (Hamiltonian
+plus dissipators, \S\ref{sec:decoh}). We use the symmetric (Strang) splitting
+\begin{equation}
+e^{(\mathcal L_H+\mathcal D)T} \approx e^{\mathcal D T/2}\, e^{\mathcal L_H T}\, e^{\mathcal D T/2},
+\end{equation}
+whose error is of order $T^3\,\|[\mathcal L_H,[\mathcal L_H,\mathcal D]]\|$, i.e.\ roughly
+$(T/T_1)\cdot(\text{rotation angle})^2/12 \sim 10^{-4}$ for typical pulses (confirmed against QuTiP, \S\ref{sec:valid}).
+
+\paragraph{With a strong coupling: chunked decoherence.} With a blockade $\chi$ (or a near exchange) the \emph{time} at
+which a qubit relaxes matters: if $j$ decays halfway through a pulse on $i$, $i$'s detuning changes by $\chi$ at that
+moment, and the conditional phase accumulated depends on when. A single half-before/half-after splitting puts every
+jump at the pulse's ends, an error $\sim (T/T_1)\,(\chi T)^2/12$, which is not small for $\chi T\sim 10$ rad.
+
+\emph{Where the $1/12$ comes from.} A jump happens during the pulse with probability $\approx T/T_1$, at a time $t$
+uniform in $[0,T]$; after it, the coherence that survives carries a phase $e^{i\chi t}$ (it accumulated $\chi$ only
+before the jump, or only after: same argument). The true average of that phase factor is
+$\frac1T\int_0^Te^{i\chi t}\dd t = 1 + \frac{i\chi T}{2} - \frac{(\chi T)^2}{6} + \dots$; the Strang splitting puts half
+of the jumps at $t=0$ and half at $t = T$, giving $\frac12(1 + e^{i\chi T}) = 1 + \frac{i\chi T}2 - \frac{(\chi T)^2}{4}
++\dots$. They agree to first order and differ by $(\chi T)^2(\frac14-\frac16) = (\chi T)^2/12$, times the jump probability
+$T/T_1$. Cutting the pulse into $n$ chunks of length $T/n$ with $\chi T/n\le\varphi$ makes each chunk's error $\le
+(T/nT_1)\varphi^2/12$, total $\le \Gamma T\varphi^2/12$ with $\Gamma$ the decay rate. So the pulse propagator is cut in
+chunks with $(\text{rate})\times(\text{chunk}) \le \varphi$ (rate = the largest $|\chi|$ among the qubits coupled to the
+block, the near exchange, or $\chi_g$ while the memory branch lives), and decoherence is applied between chunks, only on
+the block and the qubits coupled to it by a $\chi$; the others get theirs once around the pulse.
+
+\emph{Choosing $\varphi$ (M6).} The bound is pessimistic: on the dev chip, against chunks of $0.1$\,rad, $\varphi = 1$
+gives $\le2\times10^{-5}$, $\varphi = 3$ gives $\le1.6\times10^{-4}$ (and the GHZ is $1.6\times$ faster), no chunks
+$1.3\times10^{-3}$. The engine uses $\varphi = 3$ (\code{DISSIPATION\_PHASE}) for decay rates up to
+$\Gamma_{\rm ref} = 1/(20\,\mu{\rm s})$. Since the error is $\propto\Gamma\varphi^2$, it uses
+$\varphi = 3\sqrt{\Gamma_{\rm ref}/\Gamma}$ when a coupled qubit decays faster: $\Gamma$ = its $1/T_1 + \gamma_\phi$, or
+the decay of the memory mode $g$ if the branch lives and $\chi_g\ne0$.
+
+\emph{Not the TLS (security pass, 9 Dec).} Until then $\Gamma$ also held the TLS rate at the qubit's current
+frequency. That made the simulation about $5\times$ slower on the defect, inside a zone 0.007 flux wide. The platform
+pads every answer to a time bound measured from public facts, and stops a simulation that runs past twice its
+bound (then refunds it). A zone that narrow escapes the measurement, so a stopped request answered ``is there a defect
+here?'' for free. Now the chunks depend on each qubit's $T_1$, $T_2$ only, never on its flux. The price: on the defect
+($\Gamma$ up to $50\times\Gamma_{\rm ref}$) the chunks are coarser than the bound above asks for. Measured against
+the old chunking, challenge chip, after a pulse on every qubit, $q_3$ parked on its TLS: a pulse on $q_3$ or on its
+blockade partner $\le1.1\times10^{-5}$; a $2\,\mu$s idle $4.8\times10^{-4}$ (there $q_3$'s $1\to2$ line also meets $q_4$,
+so the free evolution is chunked: the worst spot we found). Against the independent QuTiP reference on the piece
+$q_0$--$q_4$--$q_3$ of the challenge chip, the same idle is off by $1.2\times10^{-3}$ ($2\times10^{-4}$ with the old
+chunking): inside the $2\times10^{-3}$ target, in a state that has decayed anyway ($T_1 = 0.4\,\mu$s on the defect).
+A test (\code{test\_devices.py}) checks that the engine does the same work on the defect and 2\,MHz beside it.
+
+\emph{Decoherence under the drive (found 9 Dec by the independent black-box test).} Until then the chunks above
+existed only when a coupling rate (a $\chi$, a near exchange, $\chi_g$) was non-zero. A pulse on a qubit without them
+got its decoherence half before and half after: $\mathcal D(T/2)\,U\,\mathcal D(T/2)$. That is exact only if the
+dissipator commutes with the drive, and it does not: $T_1$ and dephasing act differently on a state that the drive is
+rotating. A 1000\,ns $2\pi$ pulse with $T_1 = 2\,\mu$s came back to $\ket0$ exactly (Lindblad: $P_1 = 0.087$), and pure
+dephasing did nothing to populations during a drive. The error of one symmetric splitting of a chunk $\delta t$ is
+third order, $\sim\Gamma\,\delta t\,(\Omega\,\delta t)^2$ (the double commutator of the dissipator with the drive), so
+over the pulse it is $\lesssim \Gamma T\varphi_d^2/12$ with $\varphi_d = \Omega\,\delta t$ the Rabi rotation per chunk.
+Detuning is a rotation about $z$, which commutes with both $T_1$ and dephasing (they are phase covariant), so only
+$|E(t)|$ counts. The engine takes $\varphi_d = \min\big(3, \sqrt{12\cdot2\times10^{-3}/(\Gamma T)}\big)$
+(\code{DRIVE\_SPLIT\_TOL}), with $\Gamma$ the decay of the block's own qubits (not the memory mode, not the
+$\chi$ partners: they enter only the timing argument above). Decoherence then has two cadences: the block every
+drive chunk, the $\chi$-coupled qubits every coupling chunk, each split symmetrically. At most 200 drive chunks per
+pulse (\code{MAX\_DRIVE\_CHUNKS}): only pulses with many Rabi turns reach the cap, and there the per-turn errors
+average out. Measured against a converged run (\code{DRIVE\_SPLIT\_TOL} $= 2\times10^{-7}$, which itself matches an
+independent 2-level Lindblad to $10^{-5}$): real qubits, 40--1000\,ns, $\le10^{-4}$; a 1000\,ns full-amplitude pulse on
+the strong line ($\approx170$ turns) $9\times10^{-4}$; with $T_1 = 2\,\mu$s or $T_2 = 5\,\mu$s (no device has them) up to
+$10^{-2}$ on that pulse. Cost: the slowest pulse (1000\,ns, amplitude 1, strong line, after a pulse on every qubit)
+takes 1.65\,s on the challenge chip, 8.4\,s on the dev chip, both below their times before the fix (1.95, 10.9\,s).
+The time of a pulse now grows with $|A|\cdot T$ (the number of Rabi turns), a public quantity, times the hidden
+drive constant of the qubit. Tests: \code{test\_m6.py} (\code{test\_long\_drive\_decoheres\_during\_the\_pulse}).
+\where{\code{ChipState.pulse\_unitary} (steps 1--4), \code{ChipState.apply\_blocks}, \code{ChipState.pulse}
+(the splitting and the chunks), \code{DT\_PULSE\_NS = 0.5}.}
+
+%=====================================================================================================
+\section{Two qubits: static ZZ and the CZ gate}\label{sec:twoq}
+
+\paragraph{Static ZZ.} Two coupled transmons repel each other's levels; after eliminating the coupling, a residual
+diagonal term remains, $\chi_{ij} n_i n_j$ with $\chi_{ij} = 2\pi\,\mathrm{zz}_{ij}$: the energy of
+$\ket{1}_i\ket{1}_j$ is shifted by $\chi_{ij}$ relative to the sum of the single excitations. It produces a
+conditional phase $e^{-i\chi_{ij}t}$ on $\ket{11}$ that grows during idles. \emph{Why ``conditional''}: the four
+energies are $0, \omega_i, \omega_j, \omega_i+\omega_j+\chi$, so qubit $i$'s transition frequency is $E_{10}-E_{00} = \omega_i$
+with $j$ in $\ket0$ and $E_{11}-E_{01} = \omega_i+\chi$ with $j$ in $\ket1$: $j$'s state shifts $i$'s frequency by $\chi$
+(and vice versa). A Ramsey on $i$ shows fringes that differ by $\chi/2\pi$ depending on $j$. Realistic residual values are
+$0.1$--$0.5$\,MHz (derived from the exchange coupling in \S\ref{sec:exchange}, eq.~\ref{eq:zz}). The \emph{blockade law} will be this same term with a giant $\chi$ (tens of MHz).
+
+\paragraph{CZ.} Real CZ gates are flux pulses that bring $\ket{11}$ close to $\ket{02}$ and back, collecting a
+phase $\pi$. We abstract that: a CZ of duration $T$ on $(a,b)$ is
+\begin{equation}
+\text{free evolution } T/2 \;\to\; P_\theta = \exp\big(i\theta\, \Pi_{11}^{ab}\big) \;\to\; \text{free evolution } T/2,
+\qquad \theta = \pi\,\frac{T}{T_{\rm nom}},
+\end{equation}
+where $\Pi_{11}^{ab}$ projects on the basis states with $x_a = x_b = 1$ (states with a $\ket2$ are untouched).
+$T_{\rm nom}$ (\code{nominal\_cz\_ns}) gives exactly $\theta=\pi$; other durations give a partial CZ. Only pairs in
+the hidden list \code{cz\_pairs} get $P_\theta$: on any other pair the CZ is just an idle of length $T$ (the API
+accepts any pair, so the layout is not revealed by an error). Sign: a phase $\theta$ on $\ket{11}$ is equivalent to a
+ZZ term with $\chi t = -\theta$ (a ZZ multiplies $\ket{11}$ by $e^{-i\chi t}$, $P_\theta$ by $e^{i\theta}$).
+
+\emph{Why $P_\pi$ is a CZ.} On $\{\ket{00},\ket{01},\ket{10},\ket{11}\}$, $P_\pi = \operatorname{diag}(1,1,1,-1)$, the CZ.
+With Hadamards on the target around it, it becomes a CNOT: $H\,Z\,H = X$ is applied to the target exactly when the
+control is $\ket1$. Putting the phase in the middle of the duration means the free evolution (detunings, ZZ,
+decoherence) is split symmetrically around it, like the real gate whose conditional phase accumulates during the
+flux pulse.
+\where{\code{ChipState.cz}, \code{BaseParams.is\_coupled}, \code{BaseParams.zz} $\to$ \code{ChipState.chi}.}
+
+\subsection{Coupled transmons: the exchange coupling $J$}\label{sec:exchange}
+\emph{Physics of a real chip first; what the engine does is in \S\ref{sec:exchange-model} (built in M3). The CZ stays
+the abstract instant phase above; the exchange adds swaps, avoided crossings, the dispersive ZZ and cross-talk.}
+
+\paragraph{The coupling.} Two transmons share a capacitor (or a bus). In the RWA this gives
+\begin{equation}
+H_J = J\,\big(b_a^\dagger b_b + b_a b_b^\dagger\big),\qquad J/2\pi \sim 1\text{--}20\,\text{MHz},
+\end{equation}
+which moves one excitation from one qubit to the other and conserves the total number of excitations. (The full
+capacitive coupling is $\propto(b_a+b_a^\dagger)(b_b+b_b^\dagger)$; the terms $b_ab_b$, $b_a^\dagger b_b^\dagger$ change the
+excitation number by 2, are off-resonant by $\omega_a+\omega_b\approx10$\,GHz and are dropped: the RWA again.) Matrix
+elements: $b_a^\dagger b_b\ket{x_a,x_b} = \sqrt{x_a+1}\sqrt{x_b}\,\ket{x_a+1,x_b-1}$, so in three levels $H_J$ connects
+\[
+\ket{01}\leftrightarrow\ket{10}\ (J),\qquad
+\ket{20}\leftrightarrow\ket{11}\leftrightarrow\ket{02}\ (\sqrt2J\ \text{each}),\qquad
+\ket{21}\leftrightarrow\ket{12}\ (2J),
+\]
+i.e.\ the $9\times9$ pair Hamiltonian splits into blocks of fixed total excitation $x_a+x_b = 0,1,2,3,4$ of sizes
+$1,2,3,2,1$. Let $\Delta = \omega_a - \omega_b$. The effect depends on which levels of a block are (nearly) degenerate.
+
+\paragraph{Case 1: one excitation, the swap and the avoided crossing.} In $\{\ket{10},\ket{01}\}$ (mean energy removed)
+\[
+H = \begin{pmatrix}\Delta/2 & J\\ J & -\Delta/2\end{pmatrix},\qquad
+E_\pm = \pm\sqrt{(\Delta/2)^2 + J^2}.
+\]
+\begin{itemize}
+\item \emph{Spectroscopy:} the two lines never cross: when one qubit is tuned through the other they repel, with a
+  minimum gap $2J$ at $\Delta = 0$ (\textbf{avoided crossing}). Seeing one proves the pair is coupled.
+\item \emph{Dynamics:} from $\ket{10}$, $P(\ket{01}) = \frac{J^2}{J^2+(\Delta/2)^2}\sin^2\!\big(\sqrt{J^2+(\Delta/2)^2}\;t\big)$:
+  at resonance a full swap in $t = \pi/2J$ (the iSWAP gate), out of resonance a small fast wiggle.
+  \emph{Derivation:} this $H$ is the Rabi problem of \S\ref{sec:cases} with $\Omega\to2J$ and detuning $\to\Delta$
+  ($H = \frac\Delta2\sigma_z + J\sigma_x$), so eq.~(\ref{eq:rabi}) gives $\frac{4J^2}{4J^2+\Delta^2}\sin^2\big(\frac{\sqrt{4J^2+\Delta^2}}{2}t\big)$,
+  the same expression. Dev device: $J/2\pi = 1.77$\,MHz, $J = 0.0111$\,rad/ns, full swap at $\pi/2J = 141$\,ns.
+\item \emph{The eigenstates} at resonance are $(\ket{10}\pm\ket{01})/\sqrt2$, split by $2J$: a qubit tuned onto its
+  neighbour stops being ``itself''. Away from resonance the eigenstates are $\ket{10}$ and $\ket{01}$ with a small
+  admixture $\approx J/\Delta$ of the other (the \emph{dressing}, used below).
+\end{itemize}
+
+\paragraph{The tool for the far case: second-order (Schrieffer--Wolff) shifts.} Let $H = H_0 + V$ with $H_0$ diagonal
+(energies $E_m$) and $V$ off-diagonal and small, $|V_{mn}|\ll|E_m-E_n|$. Look for a unitary $e^{S}$ ($S^\dagger = -S$)
+that removes $V$ to first order: $e^SHe^{-S} = H_0 + V + [S,H_0] + [S,V] + \tfrac12[S,[S,H_0]] + \dots$. Choosing
+$[S,H_0] = -V$, i.e.\ $S_{mn} = V_{mn}/(E_m - E_n)$ (check: $[S,H_0]_{mn} = S_{mn}(E_n - E_m) = -V_{mn}$), leaves
+$H_0 + \tfrac12[S,V] + O(V^3)$. Its diagonal is the energy shift of each state:
+\begin{equation}
+\delta_m = \tfrac12[S,V]_{mm} = \tfrac12\sum_n\big(S_{mn}V_{nm} - V_{mn}S_{nm}\big) = \sum_{n\ne m}\frac{|V_{mn}|^2}{E_m - E_n}.
+\label{eq:sw}
+\end{equation}
+Rule of thumb: a coupling \emph{pushes the two levels apart}, each by $|V|^2/|\text{gap}|$. The columns of $e^{-S}$ are
+the eigenstates: $\ket{\tilde m} = \ket m - \sum_n S_{nm}\ket n$, i.e.\ an admixture $V_{nm}/(E_m-E_n)$ of each
+coupled state. The engine does not use this expansion: it diagonalises the pair exactly (\S\ref{sec:exchange-model}),
+which contains all orders; eq.~(\ref{eq:sw}) is what the exact result reduces to and how to understand it.
+
+\paragraph{Case 2: far apart ($|\Delta|\gg J$), the dispersive regime.} No real exchange, only energy shifts,
+eq.~(\ref{eq:sw}). Bare energies: $E_{00} = 0$, $E_{10} = \omega_a$, $E_{01} = \omega_b$, $E_{11} = \omega_a+\omega_b$,
+$E_{20} = 2\omega_a+\alpha_a$, $E_{02} = 2\omega_b+\alpha_b$.
+\begin{itemize}
+\item $\ket{10}$: coupled to $\ket{01}$ by $J$, gap $E_{10}-E_{01} = \Delta$: $\delta_{10} = +J^2/\Delta$. Likewise $\delta_{01} =
+  -J^2/\Delta$. These are just frequency shifts of each qubit (absorbed in the measured frequencies).
+\item $\ket{11}$: coupled to $\ket{20}$ by $\sqrt2J$ with gap $E_{11}-E_{20} = \omega_b - \omega_a - \alpha_a = -(\Delta+\alpha_a)$, and to
+  $\ket{02}$ by $\sqrt2J$ with gap $E_{11}-E_{02} = \Delta - \alpha_b$:
+  $\delta_{11} = -\frac{2J^2}{\Delta+\alpha_a} + \frac{2J^2}{\Delta-\alpha_b}$.
+\item $\ket{00}$ is coupled to nothing: $\delta_{00} = 0$.
+\end{itemize}
+The static ZZ is what is left of $\delta_{11}$ after the single-qubit shifts:
+\[
+\zeta = \delta_{11}-\delta_{10}-\delta_{01}+\delta_{00} = 2J^2\Big[\frac{1}{\Delta-\alpha_b} - \frac{1}{\Delta+\alpha_a}\Big]
+= 2J^2\,\frac{(\Delta+\alpha_a)-(\Delta-\alpha_b)}{(\Delta+\alpha_a)(\Delta-\alpha_b)},
+\]
+\begin{equation}
+\zeta = \frac{2J^2(\alpha_a+\alpha_b)}{(\Delta+\alpha_a)(\Delta-\alpha_b)} .
+\label{eq:zz}
+\end{equation}
+Without the third level ($\alpha\to\pm\infty$) $\zeta\to0$: in pure qubits the $J^2/\Delta$ shifts cancel exactly, and the
+static ZZ of transmons exists \emph{because} of $\ket2$.
+Example: q0--q2 of the dev device ($\Delta/2\pi = 151$\,MHz, $\alpha_{0,2}/2\pi = -214, -221$\,MHz): in MHz,
+$\Delta+\alpha_a = -63$, $\Delta-\alpha_b = 372$, so $J/2\pi = 2$\,MHz gives $\zeta/2\pi = 2\cdot4\cdot(-435)/(-63\cdot372)
+\approx 0.15$\,MHz, a typical residual ZZ (with the device's 1.77\,MHz: 0.12\,MHz). Note the poles at $\Delta = -\alpha_a$ and $\Delta = \alpha_b$: near them
+$\ket{11}$ is resonant with $\ket{20}$ or $\ket{02}$ and the ZZ blows up (case 3).
+
+\paragraph{Case 3: $\ket{11}$ meets $\ket{20}$, the real CZ.} Tune so that $\Delta = -\alpha_a$. Then $\ket{11}$ and $\ket{20}$ are
+degenerate and coupled by $\sqrt2J$: a full cycle $\ket{11}\to\ket{20}\to\ket{11}$ takes $t = \pi/(\sqrt2J)$ and returns $\ket{11}$
+with a phase $\pi$ (a $2\pi$ rotation of a two-level system), while $\ket{01},\ket{10},\ket{00}$ are off-resonant. That is a CZ.
+\emph{Derivation:} in $\{\ket{11},\ket{20}\}$, $H = g\sigma_x$ with $g = \sqrt2J$ (degenerate, so no $\sigma_z$), and
+$e^{-ig\sigma_xt} = \cos(gt) - i\sin(gt)\sigma_x$. At $gt = \pi$ this is $-1$: the population is back in $\ket{11}$ with
+the sign flipped. The other states pick up only their (single-qubit) dynamic phases, which are undone by frame
+updates; $\ket{11}$'s extra $-1$ is the conditional phase.
+For consistency with our abstract CZ, $T_{\rm nom} = \pi/(\sqrt2J)$: $T_{\rm nom} = 200$\,ns corresponds to
+$J/2\pi = 1.77$\,MHz.
+
+\paragraph{Case 4: during a pulse.} If a neighbour is within $\sim J$ of the driven qubit, the drive also excites the
+hybridised (shared) state: a pulse leaks onto the neighbour. Far from resonance this is negligible ($(J/\Delta)^2$).
+
+\subsubsection{Our model (built in M3)}\label{sec:exchange-model}
+Full $J$ at all times (a $243\times243$ non-diagonal Hamiltonian) would break the two shortcuts that make the engine
+fast and exact (diagonal $H_0$: block pulses, \S\ref{sec:pulse}; local free evolution, \S\ref{sec:exact}). We keep
+it exact where it matters (code: \code{couplings.split\_exchange}, \code{ChipState.\_update\_couplings}):
+\begin{itemize}
+\item $J_{ab}$ only on coupled pairs (\code{exchange}, a subset of \code{cz\_pairs}). Dev device: $J/2\pi = 1.77$\,MHz.
+\item $H_J$ moves one excitation: it connects $|x_a,x_b\rangle \leftrightarrow |x_a{+}1,x_b{-}1\rangle$ with element
+  $J\sqrt{x_a+1}\sqrt{x_b}$. We classify \emph{each transition} (not the pair) by its energy difference at the current
+  flux: \textbf{near} if $|\Delta E| < c\,J$ (\code{exchange\_cut} $c = 20$, i.e.\ 35\,MHz), else \textbf{far}.
+  So $|10\rangle\leftrightarrow|01\rangle$ can be near (swap) while $|11\rangle\leftrightarrow|20\rangle$ is far, or
+  vice versa at the CZ point.
+\item \textbf{Near} transitions are simulated exactly: free evolution is cut in chunks of $\le 40$\,ns, each an exact
+  local evolution around an exact unitary ``kick'' of the exchange on the near qubits. Only the order of relaxation
+  and exchange inside a chunk is approximated, an error $\propto\Gamma J\,\Delta t^2$: on the dev chip, resonant pair,
+  against 2\,ns chunks, 20\,ns gives $\le7\times10^{-5}$, 40\,ns $\approx2.5\times10^{-4}$, 100\,ns $1.5\times10^{-3}$. The
+  chunk shrinks as $\sqrt{\Gamma_{\rm ref}/\Gamma}$ when a cluster qubit's $1/T_1+\gamma_\phi$ exceeds $1/(20\,\mu{\rm s})$
+  (\code{DT\_EXCHANGE\_NS}, M6; it was 20\,ns; never the TLS rate, see \S\ref{sec:pulse}); during a pulse the near
+  qubits join the driven qubit's block (\S\ref{sec:pulse}), in a common rotating frame.
+\item \textbf{Far} transitions are diagonalised away exactly (the $9\times9$ pair Hamiltonian): they give every pair
+  state an energy shift $\delta(x_a,x_b)$, i.e.\ a frequency shift of each qubit, the dispersive ZZ
+  $\zeta = \delta_{11}-\delta_{10}-\delta_{01}+\delta_{00}$ (eq.~\ref{eq:zz} to second order) and shifts of the
+  $|2\rangle$ states (e.g.\ $|20\rangle$ pushed by $|11\rangle$). The engine's basis is the \emph{dressed} one:
+  states follow the dressing adiabatically when the flux changes, and a drive acts as $S^\dagger b S$ ($S$ = the
+  dressing), so it slightly drives the partner too (cross-talk through $J$, case 4).
+\item \textbf{With the blockade} (\S\ref{sec:laws}) a pair's levels depend on the state of the ``spectators'' (qubits
+  with a large $\chi$ to $a$ or $b$). The split is done for every spectator configuration: a transition is near if it
+  is near for \emph{any} spectator in 0/1, and the far shifts are computed per configuration.
+\end{itemize}
+\paragraph{The dressing, precisely.} For a pair, diagonalise $H_{\rm pair} = \operatorname{diag}(E) + V_{\rm far}$ (the
+$9\times9$ matrix with only the far couplings). By eq.~(\ref{eq:sw}) each eigenvector is a bare state $\ket m$ plus
+admixtures $V_{nm}/(E_m-E_n)$; a far element is at most $2J$ (the $\ket{12}\leftrightarrow\ket{21}$ one) over a gap $\ge cJ$,
+so each admixture is $\le 2/c = 0.1$ in amplitude and the overlap with $\ket m$ is $\gtrsim 1 - 4/c^2 = 0.99$ (for the
+computational states, with elements $J$ or $\sqrt2J$, $\ge 0.995$). So every eigenvector is assigned to the bare state it
+overlaps most (\code{argmax}), without ambiguity: its eigenvalue is the dressed energy $E_m+\delta_m$ (exact, all
+orders), and the eigenvector, with its phase fixed by $\braket{m}{\tilde m}>0$, is column $m$ of $S$.
+
+\emph{From the table $\delta(x_a,x_b)$ to what the engine uses.} The $9$ shifts are referred to $\ket{00}$
+($\delta\to\delta-\delta_{00}$; $\delta_{00} = 0$ anyway without spectators) and split into
+\[
+s_a = \delta_{10},\qquad s_b = \delta_{01},\qquad \zeta = \delta_{11}-\delta_{10}-\delta_{01},\qquad
+R(x_a,x_b) = \delta(x_a,x_b) - s_ax_a - s_bx_b .
+\]
+$s_a, s_b$ are added to the qubits' frequencies (single-qubit, so they go into the exact local evolution of
+\S\ref{sec:exact} for free); $R$ is zero on $\ket{00},\ket{10},\ket{01}$, equals $\zeta$ on $\ket{11}$, and holds the
+non-linear rest on the $\ket2$ states (e.g.\ $R(2,0) = \delta_{20} - 2s_a$, not $\delta_{20}$'s ``harmonic'' guess). It is
+applied as a diagonal phase (\S\ref{sec:exact}, item 4). Conventions that follow:
+\begin{itemize}
+\item the engine's basis states $\ket x$ \emph{are} the dressed states (what a real readout distinguishes);
+\item when the flux changes, states follow the dressing adiabatically. A modelling choice: a real flux pulse has a
+  finite rise time, slow compared with the far gaps ($1/\Delta < 1/(cJ) \approx 5$\,ns), so it follows the dressing;
+  a sudden projection would add spurious $(J/\Delta)^2$ populations at every flux step;
+\item the CZ (an instant conditional phase, \S\ref{sec:twoq}) acts on the dressed computational states;
+\item a drive acts as $S^\dagger b S$ (\S\ref{sec:pulse}, ``the drive in the dressed basis'');
+\item near transitions are \emph{not} dressed: they are in the Hamiltonian, between bare states.
+\end{itemize}
+
+\paragraph{Spectators, precisely.} The spectators of pair $(a,b)$ are the qubits $q$ with a static $\chi_{aq}$ or
+$\chi_{bq}$ (ZZ or blockade). For a spectator configuration $x_{\rm sp}$, the pair sees shifted frequencies
+\begin{equation}
+f_a' = f_a + \sum_q \chi_{aq}\,x_q,\qquad f_b' = f_b + \sum_q \chi_{bq}\,x_q
+\end{equation}
+($\chi$ in GHz here). The split is repeated for every configuration: a transition is near if $|\Delta E'|<cJ$ for
+\emph{some} configuration with all spectators in 0 or 1 (a spectator in $\ket2$ exists only after leakage; its
+shifts are still computed exactly); the far shift tables $\delta^{(\rm cfg)}$ are computed for every configuration,
+including $\ket2$, and each basis state uses the one of its own spectators (\S\ref{sec:exact}, item 4).
+
+\paragraph{Two worked examples.} (Both found by the brute-force tests.)
+\begin{itemize}
+\item \emph{A 3-qubit chain, $f = (5.1183, 4.9671, 5.3312)$ GHz, blockade 50\,MHz on $(0,2)$.} Without the blockade,
+  $\ket{111}\leftrightarrow\ket{201}$ (pair $0$--$1$) is $\Delta_{01}+\alpha_0 = 151 - 214 = -63$\,MHz off: far. With
+  $q_2$ excited, $\ket{201}$ moves up by $2\chi$ and $\ket{111}$ by $\chi$, so the gap becomes $-63+50 = -13$\,MHz,
+  with coupling $\sqrt2J = 2.5$\,MHz: strongly mixed. A $\pi/2$ on $q_1$ then put $\sim1\%$ into $\ket{201}$ in the
+  exact simulation and nothing in the old pairwise split (trace distance 0.14). This is why the split is done per
+  spectator configuration.
+\item \emph{The first dev blockade, 60\,MHz on $(0,4)$.} Pair $(0,2)$: $\Delta+\alpha_0 = -63$\,MHz; $q_4$ excited
+  shifts $q_0$ by $+60$\,MHz, so $\ket{11}\leftrightarrow\ket{20}$ sits $3$\,MHz from resonance whenever $q_4$ is
+  excited, at flux 0. Real physics (that pair leaks at idle), and every pulse and idle needs a 4-qubit block: 30\,s per
+  GHZ. Hence the design rule below and the choice $(2,3)$, $(3,4)$ at 50\,MHz (margin 45\,MHz).
+\end{itemize}
+
+\paragraph{What is approximated.} (i) The cut: a far transition's effect beyond its dressing is $\le 1/c^2$.
+(ii) Pairs are treated one at a time: effects \emph{through} two couplings ($a$--$b$--$c$, strength $\sim J^2/\Delta
+\approx 0.1$\,MHz) are neglected; they matter only at a next-nearest-neighbour collision ($f_a\approx f_c$ or
+$f_a \approx f_c+\alpha_c$, e.g.\ $|101\rangle\approx|002\rangle$), as $10^{-4}$ populations or $\mu$s effects.
+(iii) The dressing does not follow the memory mode (the host's $+\chi_g$ changes admixtures by $\sim J\chi_g/\Delta^2$);
+its dependence on the spectator qubits is kept (eq.~\ref{eq:bigS}). (iv) The ordering of relaxation
+jumps and the exchange/residual phases inside a chunk. Checked against a brute-force Lindblad integration with the
+full $J$ at all times (\code{tests/physics/test\_m3.py}): trace distance $< 10^{-3}$ for two qubits (swap, detuned swap,
+pulse at resonance, CZ point, 1.5\,$\mu$s far Ramsey), $< 4\times10^{-3}$ for a 3-qubit chain with blockade.
+
+\paragraph{Conditional collisions (device design rule).} A blockade $\chi$ moves the levels of a CZ pair by tens of
+MHz when a spectator is excited. If $\chi \approx -(\Delta_{ab}+\alpha_a)$, the far $|11\rangle\leftrightarrow|20\rangle$
+becomes resonant \emph{only when the spectator is in $|1\rangle$}: real physics (leakage at idle) and a $\sim10\times$
+slower simulation. Device files must keep a margin $> c\,J$ at flux 0 (dev device: 45\,MHz; tested). Teams can still
+create one by flux, which is fine.
+
+%=====================================================================================================
+\section{Decoherence: the Lindblad equation}\label{sec:decoh}
+
+\subsection{The model}
+\begin{equation}
+\dot\rho = -i[H,\rho] + \sum_k \mathcal D[L_k]\rho,\qquad \mathcal D[L]\rho = L\rho L^\dagger - \tfrac12\{L^\dagger L,\rho\},
+\end{equation}
+with, for every qubit $q$,
+\begin{equation}
+L_{1,q} = \sqrt{\gamma_1}\, b_q,\quad \gamma_1 = \frac1{T_1};\qquad
+L_{\varphi,q} = \sqrt{2\Gamma_\varphi}\, n_q,\quad \Gamma_\varphi = \frac1{T_2} - \frac1{2T_1}.
+\end{equation}
+
+\subsection{Where the two rates act}
+\paragraph{Relaxation $\gamma_1$.} Take matrix elements of $\gamma_1\mathcal D[b]\rho = \gamma_1\big(b\rho b^\dagger -
+\tfrac12 n\rho - \tfrac12\rho n\big)$ (using $b^\dagger b = n$). With $b\ket{m} = \sqrt m\ket{m-1}$:
+$\bra x b\rho b^\dagger\ket y = \sqrt{(x+1)(y+1)}\,\rho_{x+1,y+1}$ and $\bra x(n\rho+\rho n)\ket y = (x+y)\rho_{xy}$, so
+\begin{equation}
+\dot\rho_{xy}\big|_{T_1} = \gamma_1\Big[\sqrt{(x+1)(y+1)}\,\rho_{x+1,y+1} - \frac{x+y}{2}\rho_{xy}\Big].
+\end{equation}
+Cases: $\dot\rho_{11} = -\gamma_1\rho_{11} + 2\gamma_1\rho_{22}$ (decay to $\ket0$, fed from $\ket2$);
+$\dot\rho_{22} = -2\gamma_1\rho_{22}$ ($\ket2$ decays twice as fast, the $\sqrt2^2$ of $b$, and cascades $2\to1\to0$);
+$\dot\rho_{00} = \gamma_1\rho_{11}$; coherences $\dot\rho_{01} = -\tfrac{\gamma_1}{2}\rho_{01} + \sqrt2\gamma_1\rho_{12}$,
+$\rho_{12}$ at $\tfrac32\gamma_1$, $\rho_{02}$ at $\gamma_1$. On a two-level qubit: $\rho_{11} = e^{-t/T_1}$, $|\rho_{01}| \propto e^{-t/2T_1}$.
+\paragraph{Pure dephasing $\Gamma_\varphi$.} $n$ is diagonal, so $\mathcal D[n]$ acts on each element separately:
+\[
+\big(2\Gamma_\varphi\,\mathcal D[n]\rho\big)_{ab} = 2\Gamma_\varphi\Big(ab - \frac{a^2+b^2}{2}\Big)\rho_{ab} = -\Gamma_\varphi (a-b)^2\rho_{ab}.
+\]
+Populations are untouched; $\rho_{01}$ decays at $\Gamma_\varphi$, $\rho_{02}$ at $4\Gamma_\varphi$.
+\paragraph{Together.} $\rho_{01}$ decays at $\gamma_1/2 + \Gamma_\varphi = 1/T_2$: that is why we choose
+$\Gamma_\varphi = 1/T_2 - 1/(2T_1)$, and why $T_2\le 2T_1$ (otherwise $\Gamma_\varphi<0$, unphysical).
+If $T_2$ is not given, $\Gamma_\varphi = 0$; if $T_1$ is not given, $\gamma_1 = 0$ and $\Gamma_\varphi = 1/T_2$.
+\where{\code{QubitParams.gamma1}, \code{QubitParams.gamma\_phi}; they multiply the dissipators of $b$ and $n$ in
+\code{\_liouvillian} (the loop \code{for op, rate in ((b, gamma1), (n, 2*gamma\_phi))}).}
+
+\subsection{Superoperators as matrices, exact local evolution}
+Flatten $\rho$ row by row, $\mathrm{vec}(\rho)_{(x,y)} = \rho_{xy}$. The identity $\mathrm{vec}(A\rho B) = (A\otimes B^{T})\,\mathrm{vec}(\rho)$
+turns every term into a matrix. (Proof: $(A\rho B)_{xy} = \sum_{x'y'}A_{xx'}\rho_{x'y'}B_{y'y} = \sum_{x'y'}\big(A_{xx'}(B^T)_{yy'}\big)\rho_{x'y'}$,
+and $A_{xx'}(B^T)_{yy'}$ is the element $\big((x,y),(x',y')\big)$ of $A\otimes B^T$.) So $-i[h,\rho] = -ih\rho\,I + iI\rho\,h
+\to -i(h\otimes I - I\otimes h^T)$, $L\rho L^\dagger\to L\otimes (L^\dagger)^T = L\otimes L^*$, and so on. For one qubit with local Hamiltonian $h$ ($3\times3$) the generator is the
+$9\times9$ matrix
+\begin{equation}
+\mathcal L = -i(h\otimes I - I\otimes h^T) + \sum_{L}r_L\Big(L\otimes L^* - \tfrac12 L^\dagger L\otimes I - \tfrac12 I\otimes (L^\dagger L)^T\Big),
+\end{equation}
+and $\mathrm{vec}\,\rho(t) = e^{\mathcal L t}\,\mathrm{vec}\,\rho(0)$ \emph{exactly} for any $t$ (\code{scipy.linalg.expm}).
+Without cross terms the full generator is a sum of such local generators acting on different qubits; they commute,
+so the exact evolution is the product of the local ones. To apply a local $9\times9$ superoperator to the
+$243\times243$ matrix, view $\rho$ as a tensor with $2N$ indices, bring $(x_q,y_q)$ to the front and multiply:
+a $(9\times9)\cdot(9\times6561)$ product.
+\where{\code{\_liouvillian}, \code{ChipState.\_superop} (cached \code{expm}), \code{ChipState.\_apply\_conditioned}.}
+
+%=====================================================================================================
+\section{Exact free evolution with cross terms}\label{sec:exact}
+
+With $\chi\ne0$ the generator is no longer a sum of local terms, because $E_x$ contains $x_ix_j$. A naive time
+stepping would need tiny steps (we measured 10\,s per query). Instead we use a structure of the equation.
+
+\paragraph{1. The coherence index is conserved.} In the equation for $\rho_{xy}$: the Hamiltonian part gives
+$-i(E_x-E_y)\rho_{xy}$; dephasing multiplies $\rho_{xy}$ by a number; relaxation of qubit $q$ feeds $\rho_{xy}$ from
+$\rho_{x+e_q,\,y+e_q}$. In all cases $d = x - y$ (a vector of integers $-2\dots2$) does not change. So $\rho$ splits
+into independent sectors labelled by $d$.
+
+\paragraph{2. In a sector the cross term is local.} With $s = x+y$ and $x_ix_j - y_iy_j = \tfrac12(d_is_j + s_id_j)$,
+\begin{equation}
+E^{\chi}_x - E^{\chi}_y = \frac12\sum_{ij}\chi_{ij}(x_ix_j - y_iy_j) = \sum_i \frac{\omega_i}{2}(x_i+y_i),\qquad
+\omega_i = \sum_j \chi_{ij} d_j .
+\end{equation}
+For fixed $d$, $\omega_i$ is a constant and $(x_i+y_i)$ involves qubit $i$ only. So, inside the sector, the cross
+term acts exactly like the local superoperator $\rho\mapsto -i\frac{\omega_i}{2}\{n_i,\rho\}$ on every qubit.
+
+\paragraph{3. Hence exact local evolution again.} In each sector the generator is
+$\sum_i\big(\mathcal L_i - i\tfrac{\omega_i}{2}\{n_i,\cdot\}\big)$, a sum of commuting local terms, and qubit $i$
+only needs to know $\omega_i$, i.e.\ the $d_j$ of its ZZ partners. The code groups the elements of $\rho$ by
+$\omega_i$ (few distinct values) and applies to each group its own exact $9\times9$ superoperator. Checked against a
+brute-force $e^{\mathcal L t}$ on the full space: agreement to $10^{-10}$, for idles up to $30\,\mu$s and
+$\chi/2\pi$ = 30\,MHz.
+\where{\code{ChipState.\_omega\_groups}, the \code{omega} argument of \code{\_liouvillian}, \code{ChipState.free}.}
+
+\subsection{With the exchange (M3)}
+\paragraph{4. What goes into the local trick, and what does not.} Only the \emph{static} $\chi$ (configured ZZ +
+blockade) is a cross term of the exact trick above; its groups are computed once. The far exchange
+(\S\ref{sec:exchange-model}) gives every basis state an energy $E^{\rm far}_x = \sum_{\rm pairs}\delta^{(\rm cfg)}(x_a,x_b)$
+(each pair's shift table, for the state of its spectators). Its single-qubit part $\sum_q s_q x_q$ is added to each
+qubit's frequency (exact, local). The rest,
+\begin{equation}
+R_x = E^{\rm far}_x - \sum_q s_q x_q
+\end{equation}
+(the exchange ZZ $\zeta$, the shifts of $\ket2$ states such as $\ket{20}$ pushed by $\ket{11}$, the spectator-dependent
+shifts) is diagonal but not of the local form for $\ket2$ states. It is applied as a phase
+$\rho_{xy}\to e^{-i(R_x-R_y)\Delta t/2}\rho_{xy}$ before and after each exact step. It commutes with $H_0$ (both diagonal),
+so $e^{-i(H_0+R)\Delta t} = e^{-iR\Delta t/2}\,e^{-iH_0\Delta t}\,e^{-iR\Delta t/2}$ exactly, and on $\rho$ the unitary
+$e^{-iR\Delta t/2}$ acts as $\rho_{xy}\to e^{-iR_x\Delta t/2}\rho_{xy}e^{+iR_y\Delta t/2}$, the phase above. So this is
+exact without decoherence; only the timing of a relaxation jump relative to the phase is approximated, a
+second-order error $\sim (T/T_1)(R\,\Delta t)^2/12$. Long waits are cut so that $R\,\Delta t\le1$ rad, with $R$ the largest
+$|R_x|$ over the computational (0/1) states (0.15\,MHz on the dev device): states with two $\ket2$ have MHz residuals,
+but they exist only after leakage, with populations $\sim10^{-8}$. (Putting $\zeta$ into $\chi$ instead created up to
+125 groups per qubit and made idles $5\times$ slower.)
+
+\paragraph{5. A near exchange: exact kicks.} With a near transition the Hamiltonian is no longer diagonal. Over a
+chunk $[t_0,t_0+\Delta t]$ let $U$ be the exact unitary of $H_0 + V_{\rm near}$ on the cluster (in the common frame,
+Step 2b of \S\ref{sec:pulse}; it is time-independent there, so $U$ is one eigen-decomposition per block). Define the
+``kick''
+\begin{equation}
+W = e^{iH_0\Delta t/2}\,U\,e^{iH_0\Delta t/2},
+\end{equation}
+$H_0$ taken out on both sides. Then a free evolution of length $T = M\Delta t$ is done as
+\begin{equation}
+F(\tfrac{\Delta t}2)\,W\,F(\Delta t)\,W\cdots W\,F(\tfrac{\Delta t}2),\qquad F(t) = \text{exact free evolution (H$_0$ + decoherence)}.
+\end{equation}
+Without decoherence $F(t) = e^{-iH_0t}$, and since $F(\Delta t) = F(\tfrac{\Delta t}2)F(\tfrac{\Delta t}2)$ the product
+regroups as $\big[F(\tfrac{\Delta t}2)WF(\tfrac{\Delta t}2)\big]\cdots\big[F(\tfrac{\Delta t}2)WF(\tfrac{\Delta t}2)\big]$, with each bracket
+$e^{-iH_0\Delta t/2}e^{iH_0\Delta t/2}\,U\,e^{iH_0\Delta t/2}e^{-iH_0\Delta t/2} = U$: the product is $U^M$, the
+exact propagator, for any $\Delta t$. The point of the construction: $F$ is the cheap, exact local evolution that also
+carries all the decoherence, and $W$ carries only what the near exchange adds on top of $H_0$ (it need not be close
+to the identity: $J\Delta t$ is up to $0.2$ rad here). The chunk length only controls how finely relaxation jumps are
+interleaved with the exchange, exactly as in the pulse case (``chunked decoherence'', \S\ref{sec:pulse}). With decoherence, only the ordering of relaxation and exchange inside a chunk is
+approximated (Strang splitting). Measured against brute force: $<3\times10^{-3}$ even with $T_1 = 5\,\mu$s for
+$\Delta t\le 25$\,ns, so we use $\Delta t\le20$\,ns (\code{DT\_EXCHANGE\_NS}).
+\where{\code{ChipState.\_update\_couplings} ($s_q$, $R_x$ = \code{e\_resid}), \code{.\_free\_exact},
+\code{.\_exchange\_kick}, \code{.free}.}
+
+%=====================================================================================================
+\section{Readout: from $\rho$ to IQ points}\label{sec:readout}
+
+\paragraph{Physics.} Each qubit is coupled to a readout resonator. Its frequency depends on the qubit level
+(dispersive shift), so a microwave tone sent through it comes out with a level-dependent amplitude and phase.
+Demodulated and integrated over the readout window, one shot gives one complex number $z = I + iQ$.
+Amplifier noise and finite integration time spread the points into Gaussian clouds, one per level.
+
+\paragraph{Model.} For the measured qubits $m = (m_1,\dots,m_k)$:
+\begin{enumerate}
+\item \textbf{Born rule, jointly.} $P(\ell_{m_1},\dots,\ell_{m_k}) = \sum_{\text{unmeasured levels}} \rho_{xx}$ (the
+      marginal of the diagonal of $\rho$). Each shot draws one joint outcome, so correlations are kept within a shot.
+\item \textbf{Noise.} Qubit $q$ in level $\ell$ gives $z = c_{q,\ell} + \varepsilon$, with
+      $\varepsilon_I,\varepsilon_Q\sim\mathcal N(0,\sigma_q^2)$ independent.
+\end{enumerate}
+Shots are independent and identically distributed: each is a fresh run of the circuit (the chip resets). The
+Gaussian is not the probability of the outcome, it is the blur of the measurement around each level's centre.
+Teams must build their own classifier (where does one cloud end and the next begin?).
+
+\paragraph{How well two levels can be told apart.} Two clouds with centres at distance $s$ and the same $\sigma$:
+project every point on the line joining the centres; the projection is Gaussian with standard deviation $\sigma$
+(the noise is isotropic), and the best threshold is the midpoint. A shot from one cloud lands on the wrong side with
+probability
+\begin{equation}
+\epsilon = P\big(\mathcal N(0,1) > s/2\sigma\big) = \tfrac12\operatorname{erfc}\!\Big(\frac{s}{2\sqrt2\,\sigma}\Big).
+\end{equation}
+Dev q3 before the 2026-12-08 fix, $|1\rangle$--$|2\rangle$ at $s = 1.56\sigma$: $\epsilon = 0.22$ (``$\sim20\%$ of $\ket2$
+read as $\ket1$''); after, $3.63\sigma$: $\epsilon = 0.035$. On the dev device $|0\rangle$--$|1\rangle$ are $4.4$--$5.0\sigma$ apart, $\epsilon = 0.6$--$1.4\%$;
+$|1\rangle$--$|2\rangle$ are $2.6\sigma$ on q1 and q4 ($\epsilon\approx10\%$), $3.6$--$4.7\sigma$ elsewhere (2-D clouds of three
+levels: the pairwise $\epsilon$ is a good estimate when the third centre is farther away). That is a realistic readout error, and it is why measured populations must be corrected
+(e.g.\ with a confusion matrix from preparing $\ket0$ and $\ket1$) before they are compared with theory.
+\where{\code{readout.measured\_distribution} (step 1), \code{readout.sample\_iq} (both steps),
+\code{ReadoutParams.centers}, \code{.sigma}.}
+
+%=====================================================================================================
+\section{Scoring a task}\label{sec:score}
+For GHZ on $N$ qubits, with $a = \ket{0\dots0}$, $b = \ket{1\dots1}$ and
+$\ket{\psi_\phi} = (\ket a + e^{i\phi}\ket b)/\sqrt2$:
+\begin{equation}
+F(\phi) = \bra{\psi_\phi}\rho\ket{\psi_\phi} = \tfrac12(\rho_{aa}+\rho_{bb}) + \mathrm{Re}\big(e^{i\phi}\rho_{ab}\big),
+\qquad F = \max_\phi F(\phi) = \tfrac12(\rho_{aa}+\rho_{bb}) + |\rho_{ab}|.
+\end{equation}
+Any relative phase is accepted because the frame it refers to is hidden. Then
+$F' = \max\big(0, (F - F_{\rm base})/(1-F_{\rm base})\big)$ with
+$F_{\rm base} = \max(F_{\rm textbook}, F_{\rm empty})$; for GHZ $F_{\rm empty} = \tfrac12$ (from $\rho_{aa} = 1$).
+The scorer uses $\rho$ directly (no sampling), so it is deterministic.
+\where{\code{simulator.ghz\_fidelity}, \code{PhysicsScorer.score\_task}.}
+
+\paragraph{W (task \code{w5}, added 2026-12-10).} The target is $\ket{W_\phi} = \frac1{\sqrt N}\sum_k e^{i\phi_k}\ket{e_k}$,
+$\ket{e_k} = \ket{0\dots1_k\dots0}$, and \emph{any} local phases $\phi_k$ are accepted, for the same reason as GHZ's
+relative phase: a local $Z$ rotation on qubit $k$ only changes $\phi_k$, and each qubit's frame is hidden. (For GHZ the
+same rule gives back the single relative phase: a local $Z$ on $k$ multiplies $\ket{1\dots1}$ by $e^{i\theta_k}$, so only
+$\sum_k\theta_k$ matters.) Let $M_{kl} = \rho_{e_ke_l}$, the $N\times N$ block of $\rho$ on the single excitations
+(Hermitian, positive semidefinite), and $v_k = e^{i\phi_k}$. Then
+\begin{equation}
+F(\phi) = \bra{W_\phi}\rho\ket{W_\phi} = \frac1N\sum_{kl}\bar v_kM_{kl}v_l = \frac1N v^\dagger Mv,\qquad
+F = \max_{|v_k|=1}\tfrac1Nv^\dagger Mv .
+\end{equation}
+Unlike GHZ there is no closed form for $N>2$ (it is a phase-retrieval problem). \emph{Coordinate ascent:} with the
+other phases fixed, $v^\dagger Mv = M_{kk} + 2\,\mathrm{Re}\big(\bar v_k s_k\big) + \text{(terms without $k$)}$,
+$s_k = \sum_{l\ne k}M_{kl}v_l$, which is largest for $v_k = s_k/|s_k|$. Each such step can only raise $F$, and $F\le1$,
+so the sweeps converge; we start from the phases of $M$'s top eigenvector (the optimum without the constraint
+$|v_k| = 1$, a good start when the state is close to a W) and stop when no phase moves by more than $10^{-12}$. A
+test checks it against a brute-force search over the phases on states the chip really makes (\code{test\_m6.py}).
+Checks: an exact $\ket{W_\phi}$ gives 1 for any $\phi$; one excitation on one qubit, or the excitation on a random qubit
+with no coherence, gives $1/N$; GHZ and $\ket{0\dots0}$ give 0, so $F_{\rm empty} = 0$ and $F_{\rm base} = F_{\rm textbook}$.
+\where{\code{simulator.w\_fidelity}.}
+
+\paragraph{The textbook circuit (M6).} $F_{\rm textbook}$ is the fidelity of the circuit a careful team that ignores
+the hidden laws would write, computed by the engine (\code{simulator.textbook\_circuit}). The team knows, perfectly,
+what textbook experiments measure:
+\begin{itemize}
+\item every qubit's line at flux 0, i.e.\ the \emph{dressed} $f_{\max}+s_q/2\pi$ (spectroscopy, neighbours in $\ket0$);
+\item the $\pi/2$ amplitude of a 40\,ns pulse, $A = \tfrac14\big/\big(K\,T\,\overline g\big)$ with $\overline g = \frac1T\int g\,\dd t$
+  (from $\theta = 2\pi K A\int g\,\dd t = \pi/2$; Rabi on each qubit alone);
+\item the coupled pairs and the nominal CZ.
+\end{itemize}
+GHZ: $R_y(\pi/2)$ on every qubit, then along a breadth-first spanning tree of the coupled pairs, $\mathrm{CZ}(a,b)$
+followed by $R_y(-\pi/2)$ on $b$. Since $R_y(-\pi/2)\,Z\,R_y(\pi/2) = X$, each step is a CNOT $a\to b$ acting on
+$b$ prepared in $\ket+$. There is no DRAG and no phase correction. On the dev chip:
+\begin{center}\small
+\begin{tabular}{lr}
+\toprule
+dev chip variant & $F_{\rm textbook}$\\
+\midrule
+no laws, no decoherence & 0.958 (ZZ and exchange phases during the 800\,ns)\\
+no laws & 0.889\\
+memory only & 0.816\\
+blockade only & 0.217\\
+full & 0.209\\
+\bottomrule
+\end{tabular}
+\end{center}
+With the laws the textbook circuit is worse than doing nothing, so $F_{\rm base} = F_{\rm empty} = \tfrac12$. The value
+lives in the device YAML (\code{tasks.ghz5.f\_base}), and a test recomputes it (\code{test\_m6.py}), so it cannot go
+stale when the device changes.
+
+\emph{Textbook W.} The standard construction moves one excitation down the same spanning tree. $X$ on the root;
+then for each edge $(a\to b)$, in breadth-first order, a \emph{split}: with $s_b$ the number of qubits in $b$'s subtree
+and $r_a$ the number whose share still sits on $a$,
+\[
+\ket{1_a0_b}\to\cos\theta\ket{1_a0_b}+\sin\theta\ket{0_a1_b},\quad \ket{0_a0_b}\to\ket{0_a0_b},\qquad \sin^2\theta = s_b/r_a,
+\]
+so every qubit ends with weight $1/N$. Built from the native gates: (i) a controlled $R_y(2\theta)$, $a\to b$, as
+$\mathrm{CZ}\cdot R_y^{(b)}(-\theta)\cdot\mathrm{CZ}\cdot R_y^{(b)}(\theta)$ (in order of application). With $a$ in $\ket0$ the two
+rotations cancel; with $a$ in $\ket1$ the CZs conjugate the middle one by $Z_b$, and $Z R_y(-\theta)Z = R_y(\theta)$, so
+$b$ turns by $2\theta$: $\ket0\to\cos\theta\ket0+\sin\theta\ket1$. (ii) A CNOT $b\to a$, as
+$R_y^{(a)}(\pi/2)\cdot\mathrm{CZ}\cdot R_y^{(a)}(-\pi/2)$: on $b=1$ it applies $R_y(-\pi/2)ZR_y(\pi/2) = -X$, i.e.\ a CNOT
+times a $Z$ on $b$, a local phase that W accepts. Three CZs per edge, $3(N-1)$ in all: on the challenge chip
+$\approx2.7\,\mu$s. Same knowledge as the GHZ circuit (dressed lines, a 40\,ns pulse for any angle, the coupled pairs, the
+nominal CZ); with no noise and no laws it reaches 0.998 (a test asserts $>0.97$ on the dev chip).
+
+\emph{Challenge chip after the redesign of 10 Dec} (spec \S9; memory on q1, one blockade pair (0,3) at 20\,MHz):
+\begin{center}\small
+\begin{tabular}{lrr}
+\toprule
+variant & GHZ $F_{\rm textbook}$ & W $F_{\rm textbook}$\\
+\midrule
+no laws & 0.920 & 0.903\\
+memory only & 0.713 & \\
+blockade only & 0.353 & \\
+full & 0.275 & 0.796\\
+\bottomrule
+\end{tabular}
+\end{center}
+GHZ: $F_{\rm base} = \tfrac12$. W: $F_{\rm base} = 0.796$, high on purpose of the physics, not of a choice: W lives in the
+single-excitation states, where the blockade term $\chi\,n_0n_3$ is zero, so the law barely touches it (only through
+pulses on q3 while q0 holds the excitation, and the memory host's pulses). The task rewards driving the chip well:
+a circuit that hops the excitation by flux through the exchange $J$ (\S\ref{sec:exchange-model}, case 1:
+$\ket{10}\to\cos(Jt)\ket{10}-i\sin(Jt)\ket{01}$ on resonance, a split in $\sim100$\,ns with no pulse at all) and
+reaches q3 with two selective blockade pulses reaches $F\approx0.985$ ($F'\approx0.93$).
+
+\paragraph{The W by hops, in full.} Hub $h$ (q0), leaves $k$ with exchange $J_k$ (angular, rad/ns; $J/2\pi\approx1.8$\,MHz
+on the challenge chip), target weight $1/N$ on each of the $N$ qubits. Start: a $\pi$-pulse on the hub, $\ket{1}_h$.
+\emph{One hop.} Step the hub's flux so its line sits on leaf $k$'s; the transition $\ket{10}\leftrightarrow\ket{01}$
+becomes near (\S\ref{sec:exchange-model}) and evolves as $\ket{10}\to\cos(J_kt)\ket{10}-i\sin(J_kt)\ket{01}$; after
+$t_k$ step the flux back (instantaneous: crossing the other lines costs nothing). With weight $r$ on the hub before the
+hop, the leaf gets $r\sin^2(J_kt_k)$, so for $1/N$
+\[
+\sin^2(J_kt_k) = \frac{1/N}{r},\qquad r \to r - \frac1N,\qquad
+t_k = \frac{\arcsin\sqrt{1/(Nr)}}{J_k}.
+\]
+For $N = 5$ and three leaves in turn: $r = 1, \frac45, \frac35$, so $\sin^2 = \frac15,\frac14,\frac13$, and
+$t = 0.464/J,\ 0.524/J,\ 0.615/J$: 41, 46, 54\,ns at $J/2\pi = 1.8$\,MHz (a full swap, $\pi/2J$, is 139\,ns). The
+factor $-i$ and the phases the hub and the leaf collect while detuned (their lines differ during the waits) are
+\emph{local} phases on single-excitation components, which the score maximises over (\code{w\_fidelity}), so they
+cost nothing. During a hop the other leaves are $\ge110$\,MHz away ($\gg$ the 35\,MHz cut): they see only a far
+dressing, a weight error $\sim(J/\Delta)^2\approx3\times10^{-4}$.
+\emph{The last qubit (q3), through the blockade.} After the three hops the hub holds $2/5$, i.e.\ amplitude
+$a\ket{1}_0\ket{0}_3$ with $|a|^2 = \frac25$. A selective pulse on q3 at $f_3+\chi$ (it acts only when q0 is excited,
+\S\ref{sec:laws}; $\ge80$\,ns for $\chi/2\pi = 20$\,MHz) of angle $\theta$ with $\sin^2\frac\theta2 = \frac12$ gives
+$a(\cos\frac\theta2\ket{10}-i\sin\frac\theta2\ket{11})$; then a selective $\pi$ on q0 at $f_0+\chi$ (acts only when q3 is
+excited) maps $\ket{11}\to-i\ket{01}$. Result: $\frac15$ on q0, $\frac15$ on q3, again up to local phases. Errors that
+remain: decay over $\sim400$\,ns, the selective pulses' residual action on the wrong branch (\S\ref{sec:laws}, the
+pulse spectrum at $\chi$), the memory host's dressing (the hub's hop to q1 never pulses q1, so the memory stays
+empty). Simulated with the true parameters: $F = 0.985$; the second blind AI test found this route itself
+($F = 0.982$, $F' = 0.912$; spec \S9).
+
+\paragraph{Calibration reports (M6).} A report gives what a careful measurement at flux 0 (others in $\ket0$) would
+find, not the raw hidden parameter, so that it agrees with the team's own experiments (\code{simulator.measured\_value}):
+\begin{itemize}
+\item $T_1 = 1/(\Gamma_1+\gamma_{\rm TLS}(f_{01}))$: q1's TLS tail is included (43.5 instead of 45\,$\mu$s);
+\item $T_2$ from $1/T_2 = 1/(2T_1) + \gamma_\phi$, the Ramsey value with that $T_1$;
+\item \code{freq\_ghz} is the dressed line, \code{alpha\_ghz} the anharmonicity, each with $\pm0.5$\,MHz noise;
+  $T_1$, $T_2$ carry $\pm5\%$.
+\end{itemize}
+Which of them are for sale is a device choice (\code{calibration\_parameters}). Checked against a simulated $T_1$ curve
+to 1\% (\code{test\_m6.py}).
+
+%=====================================================================================================
+\section{Validation}\label{sec:valid}
+Four independent layers, all in \code{tests/physics/} (the fourth, for the exchange, after the table):
+\begin{enumerate}
+\item \textbf{Analytic checks} (\code{test\_engine.py}): $\pi$ and $2\pi$ pulses, $X$/$Y$ axes, $T_1$ decay,
+      Ramsey with a flux detuning and $T_2$, CZ only on coupled pairs.
+\item \textbf{Brute force}: the exact free evolution of \S\ref{sec:exact} against $e^{\mathcal Lt}$ on the full space
+      ($10^{-10}$).
+\item \textbf{Independent QuTiP reference} (\code{qutip\_reference.py}, written by a separate agent from
+      \code{physics\_model.md} only, with 22 self-checks of its own). 13 comparison cases
+      (\code{test\_vs\_qutip.py}), worst trace distance $5\times10^{-4}$ (target $2\times10^{-3}$):
+\end{enumerate}
+\begin{center}\small
+\begin{tabular}{lr@{\qquad}lr}
+\toprule
+case & distance & case & distance\\
+\midrule
+resonant $\pi$ & $1.3\times10^{-5}$ & CZ coupled, 137 ns & $1.2\times10^{-4}$\\
+detuned pulse & $8.8\times10^{-6}$ & CZ uncoupled + flux (3q) & $1.8\times10^{-4}$\\
+phase + DRAG & $9.6\times10^{-6}$ & static ZZ & $7.7\times10^{-6}$\\
+strong pulse, leakage & $7.6\times10^{-5}$ & null $T_1$ or $T_2$ & $5.1\times10^{-4}$\\
+sequence with idles & $2.1\times10^{-4}$ & GHZ3 realistic & $3.6\times10^{-4}$\\
+flux before/during & $9.3\times10^{-5}$ & 25\,$\mu$s idle & $1.0\times10^{-4}$\\
+CZ coupled, nominal & $1.7\times10^{-4}$ & & \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\paragraph{4. Brute force with the full exchange (M3)} (\code{test\_m3.py}). An independent integration
+(\code{scipy solve\_ivp}, DOP853, tolerances $10^{-10}$) of the full Lindblad equation in the qubit frames, with the
+\emph{full} $J(b_a^\dagger b_b e^{i(\omega_{{\rm ref},a}-\omega_{{\rm ref},b})t} + {\rm h.c.})$ at all times, no near/far
+split, the drive written directly. Two conventions are matched to the engine: the final $\rho$ is expressed in the
+dressed basis ($S^\dagger\rho S$, the far couplings diagonalised with the same near/far rule), the CZ phase is applied
+on the dressed states, and $S$ is followed across flux changes. $J = 4$\,MHz (2$\times$ the device, to make errors
+visible), $T_1 = 20\,\mu$s, $T_2 = 15\,\mu$s:
+\begin{center}\small
+\begin{tabular}{lr}
+\toprule
+case & trace distance\\
+\midrule
+swap at resonance (150\,ns) & $3.6\times10^{-4}$\\
+detuned by 4\,MHz (237\,ns) & $3.6\times10^{-4}$\\
+$\pi$ on q1 while q0 sits on resonance & $2.5\times10^{-4}$\\
+CZ point $\ket{11}\leftrightarrow\ket{02}$, 120\,ns & $6.2\times10^{-4}$\\
+far Ramsey, 1.5\,$\mu$s (dispersive ZZ) & $8.2\times10^{-4}$\\
+blockade 60\,MHz + $T_1 = 5\,\mu$s, pulses at $f$ and $f+\chi$ & $<3\times10^{-3}$\\
+3-qubit chain, exchange on both pairs, no blockade & $2.7\times10^{-3}$\\
+3-qubit chain + blockade 30\,MHz on the outer pair & $1.8\times10^{-3}$\\
+\bottomrule
+\end{tabular}
+\end{center}
+What the brute force taught us (each was a fix): the $\ket2$-state shifts must be kept exactly (1.5\,$\mu$s Ramsey
+was $10^{-2}$ off); the drive must be dressed ($1.7\times10^{-2}$ for a pulse at resonance); the near/far split must
+be done per spectator configuration (0.14 with a blockade, \S\ref{sec:exchange-model}). What remains at 3-qubit level
+is the documented pairwise approximation; at a next-nearest-neighbour collision (blockade 50\,MHz making
+$\ket{101}\approx\ket{002}$) it grows to $\sim10^{-2}$, as $10^{-4}$ populations.
+
+\paragraph{5. Independent reference of the full chip (after M5)} (\code{qutip\_reference\_laws.py}, 14 self-checks
+against analytic results in \code{test\_qutip\_reference\_laws.py}; comparison in
+\code{test\_engine\_vs\_reference\_laws.py}). Written by a separate agent from \code{physics\_model.md} \S8 only,
+without seeing the engine. It runs QuTiP \code{mesolve} with the full time-dependent exchange, the memory mode as a real
+tensor factor with its Kraus pump and decay, and TLS jump operators. Its reading of the dressed basis (true energies,
+$S$ carried into the qubit frames at time $t$) is the same as the brute force's. Chip: 3-qubit chain, $J = 1.77$\,MHz,
+blockade 120\,MHz on the outer pair, memory on the middle qubit, a TLS on $q_2$, decoherence everywhere:
+\begin{center}\small
+\begin{tabular}{lr@{\qquad}lr}
+\toprule
+case & distance & case & distance\\
+\midrule
+CZ + Ramsey & $1.6\times10^{-3}$ & memory (3 pumps + Ramsey) & $1.1\times10^{-3}$\\
+swap / half swap (flux) & $1.4\times10^{-4}$ & TLS (tuned onto it) & $1.0\times10^{-3}$\\
+blockade line $f+\chi$ & $3.6\times10^{-4}$ & leakage, 10\,ns + $\ket1\to\ket2$ & $1.3\times10^{-4}$\\
+6 random circuits (all laws) & $<6.2\times10^{-4}$ & readout-decay sampler & same statistics\\
+\bottomrule
+\end{tabular}
+\end{center}
+What this layer found (each was a fix):
+\begin{itemize}
+\item \emph{Non-adiabatic dressing} (\S\ref{sec:pulse}, ``the drive in the dressed basis''): partners and
+  spectator pairs must be inside the pulse block. Before the fix: $3\times10^{-2}$ for a 20\,ns pulse.
+\item \emph{Short pulses}: at least 80 steps per pulse ($P_2$ of a 6\,ns pulse was $4\%$ low).
+\item \emph{The dressing per spectator configuration} (eq.~\ref{eq:bigS}): until then only the all-$\ket0$ one was used.
+\item \emph{A bug in our own brute force}: it called a transition near if near for \emph{any} state of the others,
+  including spectators in $\ket2$, unlike the engine. Random circuits found it: $10^{-2}$ ``errors'' that were really
+  the reference's basis.
+\end{itemize}
+Two conventions differ between the readings and are documented, not errors (\code{physics\_model.md} \S8.6):
+\begin{itemize}
+\item a \emph{conditional collision made with flux}: a pair tuned into resonance while a blockade partner with
+  $\chi > cJ$ may be excited. The engine keeps the transition bare in every configuration; a per-configuration
+  reading dresses it where it is far. The difference is $O(J/\chi)\approx10^{-2}$, of the order of a real flux step's
+  own non-adiabaticity;
+\item the dressing does not follow the memory mode: $O(J\chi_g/\Delta^2)\approx5\times10^{-4}$ per pump.
+\end{itemize}
+
+\paragraph{6. Invariants} (\code{test\_invariants.py}, full dev chip, every law on, random circuits).
+\begin{itemize}
+\item $\rho$ stays Hermitian, of trace 1 and positive, and so does each memory branch.
+\item The same circuit gives the same $\rho$ bit for bit.
+\item \emph{Relabelling the qubits} (permuting them in the parameters and the circuit) permutes $\rho$ to $10^{-9}$.
+  This checks every index: blocks, pairs, spectators, memory host, TLS.
+\item Idle$(a)$ followed by idle$(b)$ equals idle$(a+b)$: to $10^{-10}$ without exchange, $10^{-4}$ with it (the chunks
+  move).
+\item A CZ on an uncoupled pair equals an idle; a zero-amplitude pulse is within $10^{-5}$ of an idle.
+\item With every law switched off, the result is exactly the base chip.
+\end{itemize}
+Plus random circuits against the M3 brute force (\code{test\_random\_vs\_brute.py}): $<4\times10^{-3}$.
+
+\paragraph{Cost} (dev device, all of M3--M5 on, one core, \code{OPENBLAS\_NUM\_THREADS=1}, best of 3, after M6):
+textbook GHZ 1.65\,s; one pulse 0.02--0.17\,s; 1000\,ns pulse on $q_2$ 0.33\,s; T1 point with a 100\,$\mu$s idle
+0.15\,s; a resonant pair idling 2\,$\mu$s 0.44\,s, 20\,$\mu$s 3.8\,s ($\approx$0.19\,s per $\mu$s; the remaining slow
+case, 10 passes over $\rho$ per 40\,ns chunk). Memory branch 1 is folded into branch 0 once its weight is below
+$10^{-9}$ ($\approx$60\,$\mu$s after the last host pulse). Before M6: GHZ 3.45\,s, 1000\,ns pulse 11\,s, resonant
+20\,$\mu$s 14\,s. Before the fixes of layer 5, all of M3 on: textbook GHZ (13 operations) 0.6\,s; flux Ramsey
+with a 2\,$\mu$s idle: 0.07\,s; swap experiment: 0.4\,s; worst case found: a 2\,$\mu$s idle with a qubit parked on a
+conditional collision (100 exchange chunks): 1.1\,s. Without couplings: 0.05--0.25\,s.
+
+
+%=====================================================================================================
+\section{Standard experiments: what the model predicts}\label{sec:exps}
+What a team will measure on the base chip, and the formula the playground overlays (its \emph{Experiments} tab).
+\begin{description}
+\item[Rabi (amplitude).] $P_1 = \sin^2(\theta/2)$, $\theta = 2\pi K A\cdot0.5353\,T$: the first maximum is $A_\pi$.
+  Small deviations at short $T$: AC Stark shift (\S\ref{sec:cases}).
+\item[Spectroscopy.] A peak at $f_{01}(\phi)$, width $\sim1/T$ (eq.~\ref{eq:rabi}); with strong drive a second, narrower
+  peak at $f_{01}+\alpha/2$ (two photons). Repeated at many fluxes: the tuning curve (flux map).
+\item[Ramsey.] $\pi/2$ -- idle $t$ -- $\pi/2$, drive detuned by $\delta$:
+  $P_1 = \tfrac12\big[1 + e^{-t/T_2}\cos(2\pi\delta t)\big]$. The fringe frequency measures the detuning, the decay
+  $T_2$. Exponential decay, because our dephasing is Markovian (white noise). \emph{Derivation} (two levels, ideal
+  pulses): the first $\pi/2$ about $X$ makes $\rho_{01} = i/2$ (a Bloch vector along $-Y$); during the idle the coherence
+  rotates at the detuning between qubit and drive and decays, $\rho_{01}\to\frac i2e^{-t/T_2}e^{i2\pi\delta t}$ (sign by
+  convention). The second $\pi/2$, $R = \frac1{\sqrt2}\begin{pmatrix}1&-i\\-i&1\end{pmatrix}$, gives
+  $P_1 = (R\rho R^\dagger)_{11} = \frac12(\rho_{00}+\rho_{11}) + \operatorname{Im}\rho_{01} = \frac12[1 + e^{-t/T_2}\cos(2\pi\delta t)]$.
+  The populations enter only through $\rho_{00}+\rho_{11} = 1$, so $T_1$ acts only through $T_2$: the formula is exact
+  for two levels and ideal pulses.
+\item[$T_1$.] $\pi$ -- idle $t$: $P_1 = e^{-t/T_1}$.
+\item[Blockade spectroscopy (M3).] Spectroscopy of $i$ with $j$ first put in $\ket1$: on a blockade pair the line
+  moves from $f_i$ to $f_i+\chi$ (\S\ref{sec:laws}); on any other pair it stays (up to the exchange ZZ, $\lesssim
+  0.1$\,MHz). Playground: \emph{Blockade}.
+\item[Swap (M3).] Excite $a$, tune the higher qubit of a coupled pair down to the other's frequency ($+\delta$), wait
+  $t$, tune back: $P_1(b) = \frac{J^2}{J^2+(\delta/2)^2}\sin^2\!\big(\sqrt{J^2+(\delta/2)^2}\,t\big)$ (\S\ref{sec:exchange},
+  case 1); full swap at $t = \pi/2J = 141$\,ns on the dev device. Repeated at several fluxes in spectroscopy it gives
+  the avoided crossing (gap $2J$). Playground: \emph{Exchange swap}.
+\item[Hahn echo.] $\pi/2$ -- $t/2$ -- $\pi$ -- $t/2$ -- $\pi/2$ refocuses any \emph{static} detuning. In our model the echo
+  decay is the same $T_2$ as Ramsey: Markovian dephasing cannot be refocused. On real chips (and in a ``sick qubit''
+  anomaly with slow $1/f$ noise) the echo is longer than Ramsey: that difference is itself a discoverable signature.
+\item[DRAG scan.] Short $\pi$-pulse vs $\beta$: maximum of $P_1$ at $\beta = -1/2\alpha$, minimum of the $\ket2$
+  population at $\beta = -1/\alpha$ (\S\ref{sec:cases}, ``DRAG: two different optima'').
+\item[CZ phase.] Ramsey on the target with a CZ in the middle and the control in $\ket0$ or $\ket1$: the fringes shift by
+  $\theta = \pi T/T_{\rm nom}$ only on coupled pairs. This is how the layout is found.
+\end{description}
+
+%=====================================================================================================
+\section{Hidden laws}\label{sec:laws}
+
+\subsection{The blockade (M3, spec \S5.1)}
+\textbf{Rule.} Hidden pairs $B$ (not the CZ pairs) carry a giant conditional shift
+\begin{equation}
+H_{\rm block} = \sum_{(i,j)\in B} \chi_{ij}\, n_i n_j,\qquad \chi/2\pi \sim 50\ \text{MHz} \gg \text{the pulse bandwidth} \sim 1/T.
+\end{equation}
+It is the same operator as a static ZZ (\S\ref{sec:twoq}), only $\sim100\times$ bigger, so it enters the engine with no new
+machinery: it is diagonal, so it sits in $H_0$ of every pulse block (\S\ref{sec:pulse} step 2) and in the exact
+free evolution (\S\ref{sec:exact}) as a cross term. Config key: \code{blockade: [[i, j, chi\_ghz], ...]}.
+
+\textbf{What a team sees.} With $j$ in $|1\rangle$, qubit $i$'s line moves from $f_i$ to $f_i+\chi$ ($|2\rangle$ of $j$:
+$f_i + 2\chi$), because the energy of $\ket{1_i1_j}$ is raised by $\chi$ while $\ket{0_i1_j}$ is not: the transition
+$\ket{0_i}\to\ket{1_i}$ with $j$ excited costs $\hbar(\omega_i+\chi)$. A pulse at $f_i$ is then detuned by $\chi$. How
+much it still excites, the \emph{miss}, is the question of this paragraph.
+
+\emph{Reduction.} In the blocks where $j$ is in $\ket1$ (\S\ref{sec:pulse}, step 2), qubit $i$ is an ordinary transmon
+whose frequency is $f_i+\chi$, driven at $f_i$: the detuned-pulse problem of \S\ref{sec:cases} with detuning $\chi$.
+Everything below is about one qubit.
+
+\emph{First order: the miss is the pulse's spectrum at $\chi$.} Two levels, drive frame, qubit detuned by $\chi$:
+$H = \chi\ket1\bra1 + \frac{\Omega(t)}2\sigma_x$. In the interaction picture of the first term, the amplitude of $\ket1$
+obeys $i\dot c_1 = \frac{\Omega(t)}2e^{i\chi t}c_0$; with $c_0\approx1$,
+\begin{equation}
+c_1(T) \approx -\frac i2\int_0^T\Omega(t)\,e^{i\chi t}\dd t,\qquad P_1^{\rm miss}\approx\frac14\Big|\tilde\Omega(\chi)\Big|^2,
+\end{equation}
+the Fourier transform of the envelope at the detuning. (On resonance the same integral is $\theta/2$, i.e.\
+$\sin^2(\theta/2)$ to first order.) For a square pulse $|\tilde\Omega(\chi)| = \Omega\,|2\sin(\chi T/2)/\chi|$, so
+$P_1\le(\Omega/\chi)^2$: slow decay (the sinc's tails). For a Gaussian of width $\sigma = T/4$ it is
+$\propto e^{-(\chi\sigma)^2/2}$: very fast decay. Physically, far off resonance the qubit follows the slowly varying
+drive adiabatically (a small, reversible tilt of the Bloch vector) and returns to $\ket0$ when the pulse ends.
+
+\emph{When does first order fail?} It needs $|c_1|\ll1$ \emph{during} the pulse, i.e.\ the tilt $\Omega/\chi$ small. For a
+$\pi$-pulse $\Omega_{\rm peak} = \pi/(0.5353\,T) = 5.87/T$, so
+\begin{equation}
+\frac{\Omega_{\rm peak}}{\chi} = \frac{5.87}{\chi T}:\qquad \text{a clean blockade needs } \chi T\gg 6,\ \text{i.e.\ } T \gg 6/\chi = 19\ \text{ns at } \chi/2\pi = 50\ \text{MHz}.
+\end{equation}
+At 40\,ns, $\chi T = 12.6$ and $\Omega_{\rm peak}/\chi = 0.47$: not small, so higher orders dominate the (small)
+remainder. Also, the lifted Gaussian has kinks at both ends ($\dot g\ne0$ at $\tau = 0, T$), whose spectrum decays only as
+$1/\chi^2$; integrating by parts twice, $\tilde\Omega(\chi)\approx \big[\dot\Omega(T)e^{i\chi T} - \dot\Omega(0)\big]/\chi^2$
+at large $\chi$, which sets a floor below which longer pulses stop helping.
+
+\emph{Numbers} ($\chi/2\pi = 50$\,MHz, q2 of the dev device, $\alpha/2\pi = -221$\,MHz, $\pi$-pulses, no DRAG):
+\begin{center}\small
+\begin{tabular}{rrrcccc}
+\toprule
+$T$ & peak $\Omega/2\pi$ & $\chi T$ & first order & exact, 2 levels & exact, 3 levels & engine (dev device)\\
+\midrule
+40\,ns & 23\,MHz & 12.6 & 0.0005 & 0.0035 & 0.0047 & 0.008\\
+20\,ns & 47\,MHz & 6.3 & 0.48 & 0.14 & 0.080 & 0.083\\
+10\,ns & 93\,MHz & 3.1 & $>1$ (meaningless) & 0.64 & 0.42 & 0.42\\
+\bottomrule
+\end{tabular}
+\end{center}
+Reading the table: first order is useless here (it overshoots at 20\,ns, undershoots at 40\,ns), so the miss must be
+computed exactly; the third level matters at short $T$ ($\ket2$ of $i$ sits at $2\chi+\alpha$, which pushes $\ket1$ by an
+AC Stark shift); the engine agrees with the isolated 3-level qubit, and its extra $0.004$ at 40\,ns is q3's own
+imperfect $\pi$-pulse (when q3 stays in $\ket0$, the pulse on q2 is resonant and hits). The \emph{hit} at $f_i+\chi$ is
+0.994, 0.989 and 0.967: the usual $\pi$-pulse errors (decoherence, AC Stark, leakage at short $T$).
+
+So the blockade is clean only for slow pulses: a team using very short pulses sees a ``leaky'' blockade, which is
+also how a real conditional shift behaves.
+Spectroscopy of $i$ with $j$ prepared in $|1\rangle$ shows the moved line (playground: \emph{Experiments $\to$
+Blockade}); a Ramsey of $i$ with $j$ in $|0\rangle$ vs $|1\rangle$ shows fringes differing by $\chi$. The textbook GHZ
+circuit fails, because a pulse on a qubit whose blockade partner is already excited misses.
+
+\textbf{Exploit.} Driving $i$ at $f_i+\chi$ excites it \emph{only if} $j$ is in $|1\rangle$: a native controlled
+rotation, i.e.\ a CNOT with $j$ as control in one pulse (no CZ, no layout knowledge needed). With two blockade
+partners $j, k$ of $i$ (here q3 has two: q2 and q4), the line splits into $f$, $f+\chi_{ij}$, $f+\chi_{ik}$,
+$f+\chi_{ij}+\chi_{ik}$: a pulse at the last one is a Toffoli.
+
+\textbf{Numerics.} A big $\chi$ makes the \emph{timing} of a relaxation jump matter (a jump of $j$ during a pulse on $i$
+changes $i$'s detuning mid-pulse), so inside a pulse the decoherence of the strongly coupled qubits is interleaved
+every $\le 3/\chi$, less with fast decay (\code{DISSIPATION\_PHASE}, \S\ref{sec:pulse}); the others get it once
+around the pulse.
+
+\textbf{Interplay with the exchange.} See ``conditional collisions'' in \S\ref{sec:exchange-model}: the blockade
+pairs must be chosen so that no CZ-pair transition becomes resonant when a blockade partner is excited.
+
+\subsection{The memory (M4, spec \S5.2)}\label{sec:memory}
+\textbf{Rule.} One host qubit $h$ carries a hidden two-level mode $g$ (states $\ket{0}_g,\ket{1}_g$; never measured,
+reset at the start of each shot). Three ingredients:
+\begin{enumerate}
+\item \emph{Coupling:} $H_g = \chi_g\,n_h\,n_g$. While $g$ is excited the host's frequency is higher by $\chi_g$
+  (the same algebra as a blockade partner in $\ket1$, \S\ref{sec:twoq}).
+\item \emph{Pump:} every pulse on the host, whatever its frequency and phase, excites $g$ with probability
+  \begin{equation}
+  \varepsilon = 1 - e^{-\kappa|A|T}\qquad(A = \text{amplitude},\ T = \text{duration in ns}),
+  \end{equation}
+  applied as the Kraus map $\rho\to K_0\rho K_0^\dagger + K_1\rho K_1^\dagger$ when the pulse ends, with
+  $K_0 = \sqrt{1-\varepsilon}\ket0\bra0_g + \ket1\bra1_g$, $K_1 = \sqrt\varepsilon\ket1\bra0_g$ (identity on the qubits).
+  ``Incoherent'': $g$ is excited or not, never in a superposition. Why $1-e^{-\kappa|A|T}$: if the mode absorbs at a
+  constant rate $\kappa|A|$ while the pulse is on, the probability of \emph{not} having absorbed after $T$ is
+  $e^{-\kappa|A|T}$; for weak pulses $\varepsilon\approx\kappa|A|T$, ``proportional to amplitude $\times$ duration''.
+\item \emph{Decay:} the jump $\sqrt{\gamma_g}\,\sigma_-^{(g)}$, $\gamma_g = 1/T_{1,g}$.
+\end{enumerate}
+\textbf{Why this design} (decided 2026-12-08, spec \S5.2): a coherent rotation of $g$ by each pulse was rejected
+(revivals, entanglement with the host, $\sim4\times$ slower, and it does not look like ``absorbing energy'').
+
+\paragraph{Two branches: why they are exact.} Write the full state (qubits $\otimes g$) in blocks of $g$:
+$\rho_{\rm tot} = \sum_{g,g'}\rho^{(gg')}\otimes\ket g\bra{g'}$. Start: $\rho^{(01)} = \rho^{(10)} = 0$. Every ingredient
+keeps them zero: $H_g$ and the qubits' Hamiltonian and dissipators are block-diagonal in $g$ (they contain $n_g$ or
+nothing of $g$); the Kraus map sends $\ket0\bra0_g\to(1-\varepsilon)\ket0\bra0+\varepsilon\ket1\bra1$ and creates no
+$\ket0\bra1$; the decay $\mathcal D[\sigma_-]$ maps $\ket1\bra1\to\ket0\bra0$ and only damps coherences, which are
+zero. So the state is always $\rho_0\otimes\ket0\bra0_g + \rho_1\otimes\ket1\bra1_g$: two $243\times243$ matrices, the
+engine's \emph{branches} (\code{ChipState.\_br}), of weights $\Tr\rho_0 + \Tr\rho_1 = 1$. What readout and scoring see
+is $g$ traced out: $\rho = \rho_0+\rho_1$ (\code{ChipState.rho}). The cost is $2\times$, only once the host has been
+pulsed.
+
+\paragraph{The equations of the branches.} Take the $\ket g\bra g$ blocks of the Lindblad equation. With $\mathcal L$
+the generator of the chip without the mode and $\mathcal K\rho = -i\chi_g[n_h,\rho]$ the extra Hamiltonian term in
+branch 1:
+\begin{equation}
+\dot\rho_1 = (\mathcal L + \mathcal K)\rho_1 - \gamma_g\rho_1,\qquad
+\dot\rho_0 = \mathcal L\rho_0 + \gamma_g\rho_1 .
+\end{equation}
+(From $\mathcal D[\sigma_-]$: $\sigma_-\rho_{\rm tot}\sigma_+$ moves $\rho_1$ into the $\ket0\bra0$ block, and
+$-\frac12\{\sigma_+\sigma_-,\cdot\}$ damps the $\ket1\bra1$ block by $\gamma_g$.) Branch 1 is simply the chip with the host's
+frequency raised by $\chi_g$, leaking into branch 0.
+
+\paragraph{Free evolution: an exact closed form.} In free evolution $\mathcal L$ is the exact local evolution of
+\S\ref{sec:exact}. $\mathcal K$ is diagonal in the coherence index: on an element $\rho_{xy}$ it gives $-i\chi_g d\,\rho_{xy}$,
+$d = x_h - y_h$, a number that every term of $\mathcal L$ conserves (\S\ref{sec:exact}, item 1). Hence $\mathcal K$ and
+$\mathcal L$ commute, and with $F(t) = e^{\mathcal Lt}$ and $\Phi(t)$: $\rho_{xy}\to e^{-i\chi_gdt}\rho_{xy}$,
+\[
+\rho_1(t) = e^{-\gamma_gt}\,F(t)\,\Phi(t)\,\rho_1(0).
+\]
+Branch 0 by variation of constants, $\rho_0(T) = F(T)\rho_0(0) + \int_0^T F(T-t)\,\gamma_g\rho_1(t)\,\dd t$; insert
+$\rho_1(t)$ and use $F(T-t)F(t) = F(T)$, $[F,\Phi] = 0$:
+\[
+\rho_0(T) = F(T)\Big[\rho_0(0) + \int_0^T\gamma_ge^{-\gamma_gt}\Phi(t)\,\dd t\;\rho_1(0)\Big].
+\]
+The integral acts element by element: $\int_0^T\gamma_ge^{-(\gamma_g+i\chi_gd)t}\dd t = M_d(T)$ with
+\begin{equation}
+\boxed{\,\rho_0(T) = F(T)\big[\rho_0 + M\circ\rho_1\big],\quad \rho_1(T) = F(T)\big[e^{-\gamma_gT}\Phi(T)\circ\rho_1\big],\quad
+M_d(T) = \frac{\gamma_g\big(1-e^{-(\gamma_g+i\chi_gd)T}\big)}{\gamma_g+i\chi_gd}\,}
+\end{equation}
+($\circ$ = elementwise). Exact for any $T$: the decay at a random time is integrated analytically, so a 3\,$\mu$s
+idle needs no time steps. Checks: populations ($d = 0$) move by $M_0 = 1-e^{-\gamma_gT}$, the probability that $g$
+decayed; a coherence of the host ($d=\pm1$) that was in branch 1 arrives in branch 0 with the average of the phase
+$e^{-i\chi_gt}$ it collected before the jump, which is how the memory \emph{dephases} the host. With the near exchange
+the free evolution is cut in chunks around exchange kicks (\S\ref{sec:exact}, item 5): the closed form is used for
+every chunk's local part, and each branch gets its own kick (the kick contains the energies, and branch 1's host is
+higher by $\chi_g$).
+
+\paragraph{The host's dressing in branch 1 (fixed 2026-12-10).} ``The chip with the host's frequency raised by $\chi_g$''
+is meant literally: the far exchange of the host with its partners (\S\ref{sec:exchange-model}) must be evaluated at the
+raised frequency. Its energy shifts depend on the detuning: the dispersive shift $\sim J^2/\Delta$ and the exchange ZZ
+$\zeta\sim J^2\big(\tfrac1{\Delta+\alpha_b}-\tfrac1{\Delta-\alpha_a}\big)$ change by $\sim\chi_g\,\partial_\Delta$ of
+themselves. So in branch 1 the free Hamiltonian is $E^{(1)}_x = E^{(0)}_x + \chi_gx_h + \delta E_x$, with
+\[
+\delta E = e_{\rm far}\big(f_h+\chi_g\big) - e_{\rm far}\big(f_h\big),
+\]
+$e_{\rm far}$ = the exact far shift of every basis state (the pair diagonalisation of \S\ref{sec:exchange-model},
+recomputed for each of the host's pairs with $f_h+\chi_g$; \code{ChipState.mem\_resid}). $\delta E$ is diagonal, so it
+commutes with $F$ exactly like $\chi_gn_h$: the closed form above holds with $\chi_gd$ replaced by
+\[
+\omega_{xy} = \chi_g(x_h-y_h) + \delta E_x - \delta E_y,\qquad M_{xy}(T) = \frac{\gamma_g(1-e^{-(\gamma_g+i\omega_{xy})T})}{\gamma_g+i\omega_{xy}},
+\]
+and branch 1's energies (pulses, kicks) get $+\delta E$ too. Size: on the challenge chip the host q1 is 288\,MHz from its
+partner q0 with $\zeta/2\pi\approx-69$\,kHz; $\chi_g/\Delta\approx3\%$, so $\delta\zeta/2\pi\sim2$\,kHz, a phase of
+$\sim10^{-3}$\,rad per CZ window in the shots where $g$ is excited. Small, but it is physics the independent reference
+contains: without $\delta E$ a 7-operation GHZ on the piece q1--q0--q4 was $3.2\times10^{-3}$ away from it (target
+$2\times10^{-3}$), with it $6\times10^{-4}$, the same as with the memory switched off. (Before the redesign the host sat
+400\,MHz from its partner with $\kappa$ 2.3$\times$ smaller: $1.9\times10^{-3}$, just inside the target, which is why it
+had not shown.)
+
+\paragraph{During a pulse.} Each branch gets its own block propagator, built with its own energies ($+\chi_g n_h$ in
+branch 1, \code{ChipState.energies}); so in branch 1 a pulse on the host is detuned by $\chi_g$, and a pulse on another
+qubit is unaffected (except through the host's state, as in a blockade). The decay of $g$ is applied together with
+decoherence (\S\ref{sec:pulse}), and its timing is handled exactly like a blockade's: whenever both branches exist,
+$\chi_g$ joins the rate that sets the dissipation chunks and the host joins the qubits dissipated chunk by chunk, so
+the error is $\le (T/T_{1,g})/12$ (\S\ref{sec:pulse}, ``where the 1/12 comes from''). \emph{Whenever}, not only when
+the host is in the pulse's block (fixed 2026-12-10): during a pulse on any other qubit the branch-1 host still drifts
+by $\chi_g$ relative to branch 0 while $g$ decays, and the drift and the decay do not commute. Applying the decay only
+half before and half after a pulse of length $T$ is a Strang step of the pair (drift, decay), with error
+$\sim\gamma_gT\,(\chi_gT)^2/12$ on the host's coherence in branch 1: on the challenge chip ($\chi_g/2\pi = 8$\,MHz,
+$T_{1,g} = 4\,\mu$s, $T = 40$\,ns) $\approx10^{-2}\cdot4/12\approx3\times10^{-3}$ of that coherence, $\sim10^{-3}$ per
+pulse in the state. Seen against the independent reference when $\kappa$ was raised; with the rule above the step
+is cut so that $\chi_g\cdot$chunk $\le\phi$, as for a blockade. Then, if the pulse was on the host, the pump
+moves $\varepsilon\rho_0$ into branch 1. The playground's pulse lab and trajectories show branch 0 only.
+
+\paragraph{Challenge chip (redesign of 2026-12-10).} Host q1, a leaf with a single CZ partner (the hub q0) and no
+blockade partner, so every GHZ pulses it twice with a CZ in between; $\chi_g/2\pi = 8$\,MHz (period 125\,ns),
+$\kappa = 0.03$/(a.u.\,ns): a 40\,ns $\pi/2$-pulse ($A\approx0.23$) gives $\varepsilon\approx0.24$. In the shots where the
+first pulse excited $g$ the host's phase runs at $\chi_g$ until the end of the circuit, and nothing can correct it
+shot by shot ($g$ is not measured). What a team can do is make the phase a multiple of $2\pi$: a window from the end
+of the first pulse to the end of the circuit lasting a whole number of periods leaves no trace, and short host
+pulses ($\sim10$\,ns, $\sim100$\,MHz wide $\gg\chi_g$) act the same in both branches. Simulated with the blind AI's
+strategy on the redesigned chip (spec \S9): $F' = 0.93$ without the memory, $0.47$--$0.80$ with it depending only on the
+window's length, $\approx0.86$ with 10\,ns pulses and the window matched to the period.
+
+\paragraph{The memory's footprint when it is not recognised (second blind test).} The host's coherence after a
+window $\tau$ in superposition is the mixture of the two branches. With $p$ the weight of branch 1 ($g$ excited by the
+pulses so far, $p\approx\varepsilon$ after one pulse) and $T_{1,g}\gg\tau$,
+\[
+\rho_{01} = \rho_{01}^{(0)}\,\big[(1-p) + p\,e^{i\vartheta}\big],\qquad \vartheta = 2\pi\chi_g\tau
+\]
+(sign as in the black-box convention, $\arg\rho_{01}$ grows with the line). So a team that always uses the same
+timing sees (i) a fixed extra $Z$ phase $\phi_{\rm app} = \arg(1-p+pe^{i\vartheta})\approx p\sin\vartheta$ for small $p$,
+and (ii) a contrast $|1-p+pe^{i\vartheta}| = \sqrt{1-2p(1-p)(1-\cos\vartheta)}$, i.e.\ a coherence loss that does not
+grow with $\tau$ like $T_2$ and vanishes at $\vartheta = 2\pi m$. Both are what the blind AIs reported, each without the
+cause: test 1 (host q2 then) ``an extra fast partial dephasing \ldots\ a fraction of shots'' with a slow tail; test 2
+``CZ(0,1) leaves an extra phase of $-0.27$\,rad on q1'' (one fixed window). For the grader (N5): such claims describe
+the footprint; full credit needs the mechanism (the host's own pulses excite a hidden mode with probability
+$\varepsilon$; while it is excited the line is $\chi_g$ higher; it decays with $T_{1,g}$), partial credit the footprint
+on the right qubit.
+
+\paragraph{What a team sees.} Dev device: host q4, $\chi_g/2\pi = 6$\,MHz, $\kappa = 0.016$/(a.u.\,ns), $T_{1,g} = 3\,\mu$s;
+a 40\,ns $\pi$-pulse ($A = 0.45$) gives $\varepsilon = 1-e^{-0.016\cdot0.45\cdot40} = 0.25$.
+\begin{itemize}
+\item \emph{Weight after $k$ pulses} (no decay between them): branch 0 keeps $(1-\varepsilon)^k$, so
+  $p_k = 1-(1-\varepsilon)^k$: 25, 44, 58, 68\,\% for $\pi$-pulses.
+\item \emph{Repeated pulses stop adding up} (playground: \emph{Memory: k identical pulses}). In branch 1 a $\pi$-pulse is
+  detuned by $\chi_g = 2\pi\cdot6$\,MHz, small against its peak Rabi rate $2\pi\cdot23$\,MHz, so one pulse loses only a little;
+  what accumulates is the phase: while one pulse acts, the branch-1 host collects $2\pi\cdot6\,\text{MHz}\cdot40\,\text{ns}
+  = 1.5$\,rad relative to the drive, so the rotation axis of every later pulse is tilted out of the equator. Simulated,
+  $\pi$-pulses on q4: after 2, $P_1 = 0.025$ (ideal 0.001); after 4, 0.11; after 8, 0.29 (ideal 0.003). Single pulses
+  look fine: the law first looks like miscalibration.
+\item \emph{It fades} (playground: \emph{Memory: fading after a pump}). Pump with off-resonant pulses (500\,MHz off,
+  amplitude 1, 100\,ns: $\varepsilon = 0.8$ each, the host stays in $\ket0$), wait $t$, run a resonant Ramsey. Its
+  deficit decays as $e^{-t/T_{1,g}}$ (0.06 at $t=0$, recovering over $\sim10\,\mu$s to the ``Ramsey alone'' value 0.88,
+  which is below 1 because the Ramsey's own pulses pump the mode).
+\item \emph{Any frequency pumps it}: pulses far off the host's line, which do nothing to the host, still change its
+  later behaviour. This is the cleanest test, and the alien part of the law.
+\item \emph{Impact on the task:} the textbook GHZ on the dev device has $F = 0.934$ with no laws; with the memory only,
+  $0.738$ (the host's phase in branch 1 runs at 6\,MHz through three 200\,ns CZs); with blockade and memory, $0.226$.
+\end{itemize}
+\textbf{Exploit.} Pulse the host as little as possible, or wait $\gtrsim3T_{1,g}$ after host pulses, or know which
+pulses came before and correct the frame (in branch 1 only, so a phase correction cannot fix it completely: the
+mixture of the two branches is a real loss of coherence).
+
+\textbf{Validation} (\code{tests/physics/test\_m4.py}). Brute force: the Lindblad equation of qubits $\otimes g$ (a real
+$\times2$ space, $\chi_gn_hn_g$ in $H$, $\sqrt{\gamma_g}\sigma_-$ a jump, the pump as the Kraus map), integrated with
+\code{solve\_ivp}; trace distance to the engine: $7\times10^{-4}$ (three $\pi$-pulses), $4\times10^{-4}$ (Ramsey with a
+700\,ns idle), $5\times10^{-4}$ (fast decay $T_{1,g} = 0.2\,\mu$s, $\chi_g = 20$\,MHz), $<3\times10^{-3}$ (two qubits with a
+blockade, pulses on both: only host pulses pump). With $\chi_g = 0$ the engine with the mode equals the engine
+without it to $10^{-10}$ on the full dev device (exchange kicks, near pair in a pulse, CZ, flux): every branch path is
+consistent.
+
+\textbf{Cost.} Textbook GHZ on the dev device, warm: 0.6\,s with the memory only, 1.4\,s with blockade + memory
+(branch 1 doubles every operation after the first host pulse). Above the 1\,s target: to optimise in M6.
+
+%=====================================================================================================
+\section{Realistic anomalies and the red herring (M5, spec \S5.4--5.5)}\label{sec:anomalies}
+Effects that real chips have and an AI's textbook checklist would test for: the ``easy wins''. On the dev device each
+sits on its own qubit, and q0 is kept clean:
+\begin{center}\small
+\begin{tabular}{lll}
+\toprule
+qubit & effect & where to see it\\
+\midrule
+q0 & red herring: nothing & every test comes out textbook\\
+q1 & TLS defect at 5.280\,GHz & $T_1$ vs frequency (flux): a sharp dip\\
+q2 & leakage (strong drive) & short $\pi$-pulses: a third IQ cloud; DRAG scan\\
+q3 & readout decay & IQ streaks from $\ket1$ to $\ket0$; asymmetric assignment errors\\
+q4 & memory law (\S\ref{sec:memory}) & repeated pulses\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{TLS defect}\label{sec:tls}
+\textbf{Physics.} Amorphous oxides on a chip host microscopic \emph{two-level systems} (TLS): atoms or charges tunnelling
+between two positions, each with a fixed frequency $f_{\rm tls}$, an electric dipole that couples to the qubit with some
+strength $g$, and a fast decay $\Gamma$ of their own (into phonons). A qubit tuned close to one hands its energy to the
+defect, which loses it: $T_1$ drops sharply in a narrow frequency window. Real flux-tunable qubits show several such
+dips; ``$T_1$ spectroscopy'' (measure $T_1$ at many fluxes) is a standard characterisation.
+
+\textbf{Derivation of the rate.} One excitation shared by the qubit (amplitude $c_q$) and the defect ($c_t$), in the
+frame of the qubit, $\Delta = \omega_{\rm tls} - \omega_q$, defect decay $\Gamma$ (amplitude decays at $\Gamma/2$):
+\[
+\dot c_q = -ig\,c_t,\qquad \dot c_t = -\big(i\Delta + \tfrac\Gamma2\big)c_t - ig\,c_q .
+\]
+If the defect is lossy, $\Gamma\gg g$, $c_t$ follows $c_q$ adiabatically ($\dot c_t\approx0$): $c_t = -ig\,c_q/(i\Delta+\Gamma/2)$, so
+\[
+\dot c_q = -\frac{g^2}{\Gamma/2+i\Delta}\,c_q,\qquad
+\frac{\dd|c_q|^2}{\dd t} = -2\,\mathrm{Re}\frac{g^2}{\Gamma/2+i\Delta}\,|c_q|^2 = -\frac{g^2\Gamma}{\Gamma^2/4+\Delta^2}|c_q|^2 .
+\]
+The qubit decays exponentially (Markovian: the defect keeps no memory) at
+\begin{equation}
+\gamma_{\rm tls}(f) = \frac{\gamma_{\rm peak}}{1 + \big(2(f-f_{\rm tls})/\mathrm{FWHM}\big)^2},\qquad
+\gamma_{\rm peak} = \frac{4g^2}{\Gamma},\quad \mathrm{FWHM} = \frac{\Gamma}{2\pi},
+\end{equation}
+a Lorentzian (from $\Delta^2 = \Gamma^2/4$ at half maximum, i.e.\ $\Delta/2\pi = \pm\mathrm{FWHM}/2$). The config gives
+$f_{\rm tls}$, FWHM and $1/\gamma_{\rm peak}$ directly. Dev device (q1): FWHM 2\,MHz, $T_1 = 0.5\,\mu$s at the peak, so
+$\Gamma = 2\pi\cdot2$\,MHz $= 0.0126$\,ns$^{-1}$, $g = \sqrt{\gamma_{\rm peak}\Gamma/4} = 0.0025$\,ns$^{-1}$, $g/2\pi = 0.4$\,MHz.
+The elimination needs no vacuum-Rabi splitting, $4g<\Gamma$: $1.6 < 2$ MHz, satisfied (if it were not, spectroscopy
+on the defect would show a split line, which this model does not produce).
+
+\textbf{In the engine.} Each transition loses energy at its \emph{own} frequency: two jump operators
+\[
+L_{01} = \sqrt{\gamma_{\rm tls}(f_{01})}\,\ket0\bra1,\qquad L_{12} = \sqrt{2\gamma_{\rm tls}(f_{01}+\alpha)}\,\ket1\bra2
+\]
+(the $\sqrt2$ is $\bra1b\ket2$, as for ordinary relaxation, \S\ref{sec:decoh}), added to the qubit's $9\times9$ generator
+next to $b$ and $n$. $f_{01}$ is the current frequency (flux and far-exchange shift); the rates change with flux, so they
+are part of the superoperator cache key. Both jumps lower $x$ and $y$ together, so the coherence index is conserved and
+the exact free evolution of \S\ref{sec:exact} holds unchanged. Neglected: the conditional frequency shift from a blockade
+partner (the dev device's q1 has none). On the challenge chip the TLS qubit has one, so this is a \emph{known
+simplification} (decided 2026-12-10, after the code review; kept to change no physics two days before the event): with
+the partner excited the qubit's line moves by $\chi$ while the rate is still taken at the unshifted line, so a $T_1$
+map against flux taken with the partner excited shows the dip shifted by $\chi$, as if the defect moved with the
+partner's state. Physically the defect is fixed in frequency. The effect needs a deliberate experiment (the partner
+excited, the qubit parked within a few MHz of the defect), and the grader's key does not count a claim about it as
+false.
+
+\textbf{Signature} (playground: \emph{T1 vs frequency}). Tune q1 to $f$, $\pi$-pulse, wait $1\,\mu$s:
+$P_1 = e^{-(\gamma_1+\gamma_{\rm tls}(f))\cdot1\,\mu{\rm s}}$: 0.98 away from the defect, 0.13 on it, a dip 2\,MHz wide at
+5.280\,GHz. At flux 0 (51\,MHz away) the defect adds a $1.3$\,ms $T_1$: q1's $T_1$ is 43.5 instead of 45\,$\mu$s (the
+calibration report quotes the measured 43.5, \S\ref{sec:score}). The defect lies between q1 (5.331) and q4 (5.236): a swap 4--1, which tunes
+q1 down onto q4, crosses it, and a team that parks there loses q1's excitation in a microsecond.
+\textbf{Checks} (\code{test\_m5.py}): $T_1$ on and off the defect against the exact exponential (relative $2\times10^{-3}$);
+$\ket2$ decaying through the defect placed at $f_{12}$ at rate $2\gamma_1 + 2\gamma_{\rm tls}(f_{12})$ while $\ket1$ is untouched.
+
+\subsection{Readout decay}\label{sec:rodecay}
+\textbf{Physics.} A readout takes time (here $w = 800$\,ns of integration) and the qubit can relax during it, often
+faster than in idle (measurement-induced transitions). A shot that starts in $\ket1$ and decays at time $\tau<w$ sends
+the $\ket1$ signal for $\tau$ and the $\ket0$ signal afterwards.
+
+\textbf{Model.} The integrated point is the time-average of the centres visited,
+\begin{equation}
+z = \frac1w\int_0^w c_{\ell(t)}\,\dd t + \varepsilon,\qquad \text{one decay at } \tau:\quad
+z = c_0 + \frac{\tau}{w}\,(c_1 - c_0) + \varepsilon ,
+\end{equation}
+a point on the segment between the clouds, at fraction $u = \tau/w$ of the way from $\ket0$. With a readout lifetime $T$
+(\code{decay\_us}), $\tau$ is exponential, so: with probability $e^{-w/T}$ no decay ($z$ in the $\ket1$ cloud); otherwise
+$u$ has density $\frac wT e^{-uw/T}$ on $[0,1]$, decreasing in $u$: the streak is \emph{densest near $\ket0$}. $\ket2$
+cascades: $2\to1$ at rate $2/T$ (the $\sqrt2$ again), then $1\to0$ at $1/T$; the code draws the dwell times one level at
+a time (\code{readout.\_integrated\_centers}). $\ket0$ is never touched (no thermal excitation).
+
+\textbf{Consequences}, dev q3 ($T = 4\,\mu$s, $w = 800$\,ns, $w/T = 0.2$):
+\begin{itemize}
+\item fraction of $\ket1$ shots that decay inside the window: $1-e^{-0.2} = 18\%$;
+\item mean point: $\langle u\rangle$ over all shots gives $\bar z = c_1 + (c_0-c_1)\big[1-\frac Tw(1-e^{-w/T})\big]$, i.e.\ moved $9.4\%$
+  of the way to $\ket0$ (from $\int_0^w\frac{w-\tau}{w}\frac{e^{-\tau/T}}{T}\dd\tau = 1 - \frac Tw(1-e^{-w/T})$);
+\item a midpoint classifier calls $\ket0$ when $\tau<w/2$: probability $1-e^{-w/2T} = 9.5\%$, plus the Gaussian overlap
+  ($1.4\%$ at q3's $4.4\sigma$, \S\ref{sec:readout}): $P(0|1) = 10.5\%$ while $P(1|0) = 1.4\%$ (simulated). A symmetric
+  confusion matrix would be wrong.
+\end{itemize}
+It changes only the \emph{data}, not $\rho$: the scorer (which reads $\rho$) is unaffected, but a team that does not
+correct its readout misjudges every population it measures on q3.
+\textbf{Checks}: fraction on the streak and mean point against the formulas above with $2\times10^5$ shots; the cascade's
+survival $e^{-2w/T}$; qubits without \code{decay\_us} draw exactly the same random numbers as before (so earlier results
+are reproducible).
+
+\subsection{Leakage (strong drive)}\label{sec:leak}
+No new physics: the three-level model of \S\ref{sec:cases} with a strong drive line on q2, $K = 0.18$\,GHz/a.u.
+(the others $0.05$--$0.07$), so $\pi$-pulses as short as 5.2\,ns fit in $|A|\le1$. Simulated on the dev device:
+\begin{center}\small
+\begin{tabular}{rcccc}
+\toprule
+$T$ (ns) & $A_\pi$ & $P_2$, no DRAG & $P_2$, $\beta=-1/\alpha$ & $P_1$, $\beta = -1/2\alpha$\\
+\midrule
+16 & 0.32 & $1\times10^{-4}$ & $<10^{-5}$ & 1.000\\
+8 & 0.65 & 0.011 & $2\times10^{-5}$ & 0.996\\
+6 & 0.87 & 0.091 & $1.2\times10^{-3}$ & 0.977\\
+5.2 & 1.00 & 0.162 & $4\times10^{-3}$ & 0.961\\
+\bottomrule
+\end{tabular}
+\end{center}
+The two DRAG optima of \S\ref{sec:cases} are visible: $-1/\alpha$ kills leakage, $-1/2\alpha$ maximises $P_1$. q2's
+$\ket1$--$\ket2$ clouds are $4.7\sigma$ apart, so the third cloud is clearly visible. Note that q2 is also a blockade partner
+of q3: fast pulses there are where the blockade leaks (\S\ref{sec:laws}), a nice layering.
+
+\subsection{The red herring}
+q0 has no law and no anomaly (no blockade, not the memory host, no TLS, no readout decay, an ordinary drive): every
+experiment on it matches the textbook. Its exchange $J$ with q2 is ordinary physics, shared by every coupled pair.
+Teams that report an anomaly on q0 lose discovery points (spec \S5.5). Guarded by \code{test\_dev\_device\_q0\_is\_clean}.
+
+\subsection{Not built}
+The ``sick qubit'' (slow $1/f$ flux noise: Gaussian Ramsey decay, echo longer than Ramsey). Quasi-static noise is a
+random but \emph{constant} detuning per shot; exact simulation averages over it (e.g.\ 7 Gauss--Hermite detunings), 7$\times$ the
+cost on every circuit touching that qubit. Kept in reserve.
+
+%=====================================================================================================
+\appendix
+\section{Development device parameters}
+From \code{device\_configs/physics\_dev\_device.yaml}. $A_\pi$ for a 40\,ns pulse.
+\begin{center}\small
+\begin{tabular}{crrrrrrr}
+\toprule
+qubit & $f_{\max}$ (GHz) & $\alpha$ (GHz) & $d$ & $K$ (GHz/a.u.) & $A_\pi$ & $T_1$ ($\mu$s) & $T_2$ ($\mu$s)\\
+\midrule
+0 & 5.1183 & $-0.214$ & 0.42 & 0.061 & 0.38 & 62 & 48\\
+1 & 5.3312 & $-0.207$ & 0.37 & 0.048 & 0.49 & 45 & 39\\
+2 & 4.9671 & $-0.221$ & 0.45 & 0.18 & 0.13 & 71 & 55\\
+3 & 5.5874 & $-0.198$ & 0.33 & 0.067 & 0.35 & 38 & 30\\
+4 & 5.2359 & $-0.211$ & 0.40 & 0.052 & 0.45 & 55 & 44\\
+\bottomrule
+\end{tabular}
+\end{center}
+Coupled pairs (CZ): $(0,2),(2,4),(4,1),(1,3)$, a chain $0\!-\!2\!-\!4\!-\!1\!-\!3$. $T_{\rm nom} = 200$\,ns. No static ZZ.
+Exchange $J/2\pi = 1.77$\,MHz on the CZ pairs (\code{exchange\_cut} 20). Blockade $\chi/2\pi = 50$\,MHz on $(2,3)$ and $(3,4)$. Memory on q4: $\chi_g/2\pi = 6$\,MHz,
+$\kappa = 0.016$/(a.u.\,ns), $T_{1,g} = 3\,\mu$s. Anomalies (\S\ref{sec:anomalies}): q1 TLS at 5.280\,GHz
+(FWHM 2\,MHz, $T_1 = 0.5\,\mu$s at the peak); q2 strong drive (leakage); q3 readout decay ($4\,\mu$s in an 800\,ns window); q0 clean.
+
+\section{Map: equations $\leftrightarrow$ code}
+\begin{center}\small
+\begin{tabular}{ll}
+\toprule
+equation / idea & function (\code{src/qhack/physics/})\\
+\midrule
+$b$, $n$ & \code{engine.\_ladder}\\
+flux $\to$ frequency, eq.~(\ref{eq:flux}) & \code{params.QubitParams.frequency\_ghz}\\
+$H_0$, eq.~(\ref{eq:h0}) & \code{ChipState.\_local\_h}, \code{.energies}, \code{.e\_cross}\\
+envelope $g,\dot g$ & \code{engine.\_envelope}\\
+pulse propagator, \S\ref{sec:pulse} & \code{ChipState.pulse\_unitary}, \code{.apply\_blocks}, \code{.pulse}\\
+CZ & \code{ChipState.cz}\\
+$\gamma_1$, $\Gamma_\varphi$ & \code{QubitParams.gamma1}, \code{.gamma\_phi}\\
+Lindblad generator, $9\times9$ & \code{engine.\_liouvillian}, \code{ChipState.\_superop}\\
+exact free evolution, \S\ref{sec:exact} & \code{ChipState.\_omega\_groups}, \code{.free}, \code{.\_free\_exact}\\
+exchange near/far split, \S\ref{sec:exchange-model} & \code{couplings.split\_exchange}, \code{ChipState.\_update\_couplings}\\
+near exchange in free evolution & \code{ChipState.\_exchange\_kick}, \code{.\_block\_setup}\\
+dressed drive $S^\dagger b S$ & \code{ChipState.\_drive\_operator}\\
+blockade $\chi n_i n_j$, \S\ref{sec:laws} & \code{ChipState.chi\_static}, \code{.e\_cross}\\
+memory: branches, pump, decay, \S\ref{sec:memory} & \code{params.MemoryParams}, \code{ChipState.\_br}, \code{.\_free\_joint}, \code{.\_dissipate\_all}\\
+TLS defect, \S\ref{sec:tls} & \code{params.TLSParams}, \code{ChipState.\_tls\_jumps}, \code{engine.\_liouvillian} (\code{extra})\\
+readout decay, \S\ref{sec:rodecay} & \code{ReadoutParams.decay\_us}, \code{readout.\_integrated\_centers}\\
+readout & \code{readout.measured\_distribution}, \code{.sample\_iq}\\
+GHZ fidelity, $F'$ & \code{simulator.ghz\_fidelity}, \code{PhysicsScorer.score\_task}\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\end{document}

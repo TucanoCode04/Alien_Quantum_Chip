@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>The Alien Quantum Chip</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Share+Tech+Mono&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/alien.css">
+</head>
+<body>
+<div class="crt" aria-hidden="true"></div>
+<script id="cfg" type="application/json">{{CONFIG}}</script>
+
+<main class="wrap">
+  <section class="hero">
+    <div class="hero__text">
+      <p class="boot" id="boot" aria-live="polite"></p>
+      <h1 class="glitch" data-text="THE ALIEN QUANTUM CHIP">THE ALIEN QUANTUM CHIP</h1>
+      <p class="artifact">
+        <span class="label">ARTIFACT</span>
+        <span class="decode" data-final="{{NAME}}">{{NAME}}</span>
+      </p>
+      <p class="meta">
+        <span><b>{{N_QUBITS}}</b> QUBITS</span>
+        <span><b>?</b> CONNECTIONS</span>
+        <span><b>?</b> HIDDEN LAWS</span>
+      </p>
+      <p class="phase" id="phase" hidden>
+        <span class="phase__state" id="phase-state"></span>
+        <span class="phase__count" id="phase-count"></span>
+        <span class="phase__when" id="phase-when"></span>
+      </p>
+      <div class="actions">
+        <a class="btn btn--primary" href="/docs">OPEN INTERFACE CONSOLE &#x2192;</a>
+        <a class="btn" href="/handout">HANDOUT</a>
+        <a class="btn" href="/client/qhack_client.py" download>PYTHON CLIENT</a>
+        <a class="btn" href="/client/rabi_sweep.ipynb" download>EXAMPLE NOTEBOOK</a>
+        <a class="btn" href="/openapi.json">RAW SCHEMA</a>
+      </div>
+    </div>
+
+    <!-- The chip: 5 qubits orbiting a core. NO edges are drawn: the layout is secret. -->
+    <div class="chip" aria-hidden="true">
+      <svg viewBox="-160 -160 320 320">
+        <defs>
+          <radialGradient id="core" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stop-color="#e9d6ff"/>
+            <stop offset="35%" stop-color="#b36bff"/>
+            <stop offset="100%" stop-color="#b36bff" stop-opacity="0"/>
+          </radialGradient>
+          <filter id="glow"><feGaussianBlur stdDeviation="3.5" result="b"/>
+            <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+        </defs>
+        <circle r="150" class="ring ring--outer"/>
+        <circle r="112" class="ring ring--dash"/>
+        <circle r="70" class="ring ring--inner"/>
+        <circle r="46" fill="url(#core)" class="core"/>
+        <g class="orbit" filter="url(#glow)">
+          <g class="node" style="--a:0deg"><circle r="9"/><text y="-17">&#x27C1;</text></g>
+          <g class="node" style="--a:72deg"><circle r="9"/><text y="-17">&#x2316;</text></g>
+          <g class="node" style="--a:144deg"><circle r="9"/><text y="-17">&#x238A;</text></g>
+          <g class="node" style="--a:216deg"><circle r="9"/><text y="-17">&#x29D6;</text></g>
+          <g class="node" style="--a:288deg"><circle r="9"/><text y="-17">&#x232C;</text></g>
+        </g>
+      </svg>
+    </div>
+  </section>
+
+  <section class="grid">
+    <article class="panel panel--story">
+      <h2><span>01</span> INTERCEPTED TRANSMISSION</h2>
+      <p class="story">{{STORY}}</p>
+    </article>
+
+    <article class="panel panel--tasks">
+      <h2><span>02</span> DIRECTIVES</h2>
+      <ul class="tasks">
+{{TASKS}}
+      </ul>
+    </article>
+
+    <article class="panel panel--formula">
+      <h2><span>03</span> ENERGY ACCOUNTING</h2>
+      <p class="formula">live_score = &Sigma; P<sub>t</sub>&middot;F&prime;<sub>t</sub> &times; 1&nbsp;/&nbsp;(1&nbsp;+&nbsp;Q/Q<sub>0</sub>)</p>
+      <p class="dim">Every probe of the artifact drains it. Each query adds to your query cost <b>Q</b>, and Q shrinks
+        everything you have achieved. Think before you probe.</p>
+      <p class="dim">What you understood about the chip counts too: your discovery report earns a bonus of up to
+        <b>{{MAX_BONUS}}</b> points, revealed only at the end.</p>
+    </article>
+
+    <article class="panel panel--first">
+      <h2><span>04</span> FIRST CONTACT</h2>
+      <ol class="steps">
+        <li>Get the client, one file that only needs NumPy:
+          <pre class="snip"><code>curl -O <span class="origin">https://this-server</span>/client/qhack_client.py</code></pre>
+          <span class="dim">Windows PowerShell: <code>curl.exe -O</code>, same address.</span></li>
+        <li>Your team's API key is handed to you in person. Keep it out of notebooks you share:
+          <pre class="snip"><code>export QHACK_URL=<span class="origin">https://this-server</span>
+export QHACK_API_KEY=&lt;your-key&gt;</code></pre></li>
+        <li>First probe. Quotes are free, runs are charged:
+          <pre class="snip"><code>from qhack_client import Device, pulse
+
+dev = Device()  # reads QHACK_URL and QHACK_API_KEY
+f0 = dev.info()["approx_frequencies_ghz"][0]
+ops = [pulse(0, amplitude=0.2, frequency_ghz=f0, duration_ns=40)]
+print(dev.quote(ops, measure=[0], shots=200))  # free
+res = dev.run(ops, measure=[0], shots=200)  # charged</code></pre></li>
+      </ol>
+      <p class="dim">Step by step, with PowerShell and Jupyter:
+        <a href="/handout#1-quickstart-your-first-experiment-in-10-minutes">the handout, &sect;1</a>.</p>
+    </article>
+
+    <article class="panel panel--board">
+      <h2><span>05</span> LIVE RANKING <em id="board-status">SYNCING&hellip;</em></h2>
+      <p class="stats" id="stats"></p>
+      <div class="board-wrap">
+        <table class="board">
+          <thead><tr id="board-head"></tr></thead>
+          <tbody id="board"><tr><td class="dim">awaiting signal&hellip;</td></tr></tbody>
+        </table>
+      </div>
+      <p class="dim note" id="board-final-note" hidden>FINAL RESULTS. Final = live score + law bonus (from the discovery
+        reports, up to {{MAX_BONUS}} points, not reduced by Q). Ties go to the lower Q.</p>
+      <p class="dim note" id="board-note">F&prime;: each task's best score so far. Efficiency = 1 / (1 + Q/Q<sub>0</sub>). The law bonus
+        (up to {{MAX_BONUS}} points, from the discovery reports) is added only at the final reveal.</p>
+    </article>
+
+    <article class="panel panel--log">
+      <h2><span>06</span> SIGNAL LOG</h2>
+      <ol class="log" id="log"><li class="dim">listening&hellip; news appear here while this page is open</li></ol>
+    </article>
+
+    <article class="panel panel--help">
+      <h2><span>07</span> LOST SIGNAL?</h2>
+      <ul class="help">
+        <li>Questions, problems, announcements: our
+          Discord (the invite was shared at the event).</li>
+        <li>The server doesn't answer: try again after 2 minutes<span id="backup" hidden>, also at the backup
+          address <a id="backup-link" href="/"></a></span>, then write to us on Discord.</li>
+        <li>Working with an AI assistant? Give it <a href="/llms.txt">/llms.txt</a> or
+          <a href="/client/participant_handout.md">the handout as Markdown</a>.</li>
+        <li>The chip is a black box: we don't answer questions about its physics. The data is the only source.</li>
+      </ul>
+    </article>
+  </section>
+
+  <footer class="foot">
+    <span>QUBITO CHALLENGE // QUTOHACK 2026</span>
+    <span id="health" class="health">&#x25CF; PROBING LINK&hellip;</span>
+  </footer>
+</main>
+
+<script>
+(() => {
+  const cfg = JSON.parse(document.getElementById("cfg").textContent);
+  const $ = (id) => document.getElementById(id);
+  const GLYPHS = "⟁⟟⌖⍜⎔⏃⟒⋔⍙⌬⏣⎊⟠⧖⧗⨳⩩⫷⫸⌇⍀⏁⎍⍾";
+  const rnd = (s) => s[Math.floor(Math.random() * s.length)];
+  if (new URLSearchParams(location.search).has("screen")) document.body.classList.add("screen");
+
+  // Boot sequence
+  const lines = ["> carrier detected", "> handshake ... ok", "> decoding artifact signature"];
+  const boot = $("boot");
+  let li = 0, ci = 0;
+  (function type() {
+    if (li >= lines.length) { boot.classList.add("done"); return; }
+    boot.textContent = lines[li].slice(0, ++ci);
+    if (ci >= lines[li].length) { li++; ci = 0; setTimeout(type, 450); }
+    else setTimeout(type, 28);
+  })();
+
+  // Glyphs that "decrypt" into the artifact name
+  document.querySelectorAll(".decode").forEach((el) => {
+    const final = el.dataset.final;
+    let frame = 0;
+    const total = final.length * 3 + 20;
+    const tick = () => {
+      el.textContent = [...final].map((ch, i) =>
+        ch === " " ? " " : (frame > 20 + i * 3 ? ch : rnd(GLYPHS))).join("");
+      if (++frame <= total) setTimeout(tick, 45);
+    };
+    tick();
+  });
+
+  // The server's address in the snippets, and copy buttons
+  document.querySelectorAll(".origin").forEach((el) => { el.textContent = location.origin; });
+  document.querySelectorAll(".snip").forEach((pre) => {
+    const btn = document.createElement("button");
+    btn.type = "button"; btn.className = "copy"; btn.textContent = "COPY";
+    btn.addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(pre.querySelector("code").textContent); btn.textContent = "COPIED"; }
+      catch { btn.textContent = "SELECT AND COPY"; }
+      setTimeout(() => { btn.textContent = "COPY"; }, 1400);
+    });
+    pre.appendChild(btn);
+  });
+
+  // The backup name of the same server (sslip.io <-> nip.io)
+  const host = location.hostname;
+  const alt = host.endsWith(".sslip.io") ? host.slice(0, -9) + ".nip.io"
+    : host.endsWith(".nip.io") ? host.slice(0, -7) + ".sslip.io" : "";
+  if (alt) {
+    $("backup-link").href = `${location.protocol}//${alt}/`;
+    $("backup-link").textContent = alt;
+    $("backup").hidden = false;
+  }
+
+  // The chip's state: dormant before the start, active, sealed after the end (the server's clock decides)
+  let skew = 0;  // the server's clock minus ours, from its Date header
+  const pad = (n) => String(n).padStart(2, "0");
+  const span = (ms) => {
+    const s = Math.max(0, Math.floor(ms / 1000)), d = Math.floor(s / 86400);
+    return (d ? `${d}d ` : "") + `${pad(Math.floor(s / 3600) % 24)}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`;
+  };
+  const rome = (iso) => new Date(iso).toLocaleString("en-GB", { timeZone: "Europe/Rome", weekday: "short",
+    day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  const start = cfg.start ? Date.parse(cfg.start) : null, end = cfg.end ? Date.parse(cfg.end) : null;
+  if (start !== null || end !== null) {
+    $("phase").hidden = false;
+    $("phase-when").textContent = (cfg.start ? rome(cfg.start) : "") + " → " + (cfg.end ? rome(cfg.end) : "")
+      + " (Italian time)";
+  }
+  function phase() {
+    if (start === null && end === null) return;
+    const t = Date.now() + skew;
+    let state, left, cls;
+    if (start !== null && t < start) { state = "DORMANT · ACTIVATES IN"; left = start - t; cls = "wait"; }
+    else if (end === null || t < end) { state = end === null ? "ACTIVE" : "ACTIVE · SEALS IN"; left = end === null ? null : end - t; cls = "live"; }
+    else { state = "SEALED · THE CHIP IS CLOSED"; left = null; cls = "over"; }
+    $("phase").className = `phase phase--${cls}`;
+    $("phase-state").textContent = state;
+    $("phase-count").textContent = left === null ? "" : span(left);
+  }
+  phase(); setInterval(phase, 1000);
+
+  // Live leaderboard, event counters and news (text only, never innerHTML with server data)
+  const fmt = (x, d) => x.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
+  const tasks = cfg.tasks.map((t) => t.id);
+  const head = $("board-head"); let finalShown = null;
+  function drawHead(final) {  // after the event, with the law bonuses published: two more columns
+    if (final === finalShown) return;
+    finalShown = final;
+    const cols = [["#", false], ["TEAM", false], ...tasks.map((t) => [`${t} F′`, true]),
+                  ["Q", true], ["EFFICIENCY", true], [final ? "LIVE SCORE" : "SCORE", true]];
+    if (final) cols.push(["LAW BONUS", true], ["FINAL (+ LAW BONUS)", true]);
+    head.replaceChildren(...cols.map(([text, num]) => {
+      const th = document.createElement("th"); th.textContent = text; if (num) th.className = "num"; return th;
+    }));
+    $("board-note").hidden = final; $("board-final-note").hidden = !final;
+  }
+  drawHead(false);
+  const board = $("board"), status = $("board-status");
+  const cell = (tr, text, cls) => { const td = document.createElement("td"); td.textContent = text; if (cls) td.className = cls; tr.appendChild(td); };
+
+  const log = $("log"); let prev = null, quiet = true;
+  function news(text, cls) {
+    if (quiet) { log.replaceChildren(); quiet = false; }
+    const item = document.createElement("li"); item.className = cls;
+    const time = document.createElement("time"); time.textContent = new Date(Date.now() + skew).toLocaleTimeString("en-GB");
+    item.append(time, " " + text);
+    log.prepend(item);
+    while (log.children.length > 14) log.lastChild.remove();
+  }
+  function compare(rows) {
+    if (prev) {
+      const before = new Map(prev.map((r) => [r.team, r]));
+      if (rows.length && prev.length && rows[0].team !== prev[0].team && rows[0].live_score > 0 && rows[0].final_score == null)
+        news(`${rows[0].team} takes the lead`, "lead");
+      for (const r of rows) {
+        const b = before.get(r.team);
+        if (!b) continue;
+        if (b.query_cost_total === 0 && r.query_cost_total > 0) news(`${r.team} made first contact`, "first");
+        for (const t of Object.keys(r.best_scores)) {
+          const was = b.best_scores[t], now = r.best_scores[t];
+          if (was === undefined || now > was)
+            news(`${r.team} · ${t} F′ ${was === undefined ? "—" : fmt(was, 3)} → ${fmt(now, 3)}`, "up");
+        }
+      }
+    }
+    prev = rows;
+  }
+
+  async function refresh() {
+    try {
+      const res = await fetch("/leaderboard");
+      if (!res.ok) throw new Error();
+      const rows = await res.json();
+      const date = Date.parse(res.headers.get("date"));
+      if (!Number.isNaN(date)) { const s = date + 500 - Date.now(); skew = Math.abs(s) > 3000 ? s : 0; }
+      const final = rows.length > 0 && rows.every((r) => r.final_score != null);
+      drawHead(final);
+      board.replaceChildren();
+      if (!rows.length) {
+        const tr = document.createElement("tr"); cell(tr, "no teams yet", "dim");
+        tr.firstChild.colSpan = tasks.length + 5; board.appendChild(tr);
+      }
+      for (const r of rows) {
+        const tr = document.createElement("tr");
+        if (r.rank === 1 && (final || r.live_score > 0)) tr.className = "lead";
+        cell(tr, pad(r.rank));
+        cell(tr, r.team);
+        for (const t of tasks) cell(tr, t in r.best_scores ? fmt(r.best_scores[t], 3) : "—", "num");
+        cell(tr, fmt(r.query_cost_total, 1), "num");
+        cell(tr, fmt(1 / (1 + r.query_cost_total / cfg.q0), 3), "num");
+        cell(tr, fmt(r.live_score, 2), final ? "num" : "num score");
+        if (final) { cell(tr, fmt(r.law_bonus, 2), "num"); cell(tr, fmt(r.final_score, 2), "num score"); }
+        board.appendChild(tr);
+      }
+      compare(rows);
+      status.textContent = "LIVE " + new Date(Date.now() + skew).toLocaleTimeString("en-GB");
+      status.className = "ok";
+    } catch { status.textContent = "SIGNAL LOST"; status.className = "bad"; }
+    try {
+      const s = await (await fetch("/stats")).json();
+      const parts = [["TEAMS", s.teams, 0], ["EXPERIMENTS", s.experiments, 0], ["CALIBRATION REPORTS", s.calibration_reports, 0],
+                     ["TASK ATTEMPTS", s.task_attempts, 0], ["TOTAL Q", s.query_cost_total, 1]];
+      $("stats").replaceChildren(...parts.map(([label, value, d]) => {
+        const el = document.createElement("span"); const b = document.createElement("b");
+        b.textContent = fmt(value, d); el.append(b, " " + label); return el;
+      }));
+    } catch { /* the counters are a nicety: the ranking matters */ }
+  }
+  refresh(); setInterval(refresh, 10000);
+
+  // Health
+  const health = $("health");
+  fetch("/health").then((r) => r.ok ? r.json() : Promise.reject())
+    .then(() => { health.textContent = "● LINK STABLE"; health.classList.add("ok"); })
+    .catch(() => { health.textContent = "● LINK DOWN"; health.classList.add("bad"); });
+})();
+</script>
+</body>
+</html>
